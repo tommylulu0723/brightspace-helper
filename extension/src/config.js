@@ -7,6 +7,16 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.8.3',
+    d: '2026-10-27',
+    items: [
+      'Brightspace 登录过期时，会在后台自动重新登录并同步，不用再跳转到 Brightspace 页面；只有 NYU 要求输入密码或 Duo 验证时才会提醒你'
+    ],
+    en: [
+      'When your Brightspace session expires, Course Helper now signs back in and syncs in the background — no more jumping to Brightspace. You\'re only asked when NYU needs your password or Duo'
+    ]
+  },
+  {
     v: '1.8.1',
     d: '2026-10-24',
     items: [

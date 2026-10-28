@@ -172,7 +172,7 @@ function renderBanner() {
     b.className = 'banner error';
     if (st.error?.code === 'AUTH_REQUIRED') {
       fill(b, 
-        h('span', {}, 'Brightspace 还没登录或登录已过期，暂时同步不了。登录后会自动继续。'),
+        h('span', {}, state.data?.lastSync ? '后台自动登录没成功：NYU 需要你输入密码或 Duo 验证。登录一次后会自动继续同步。' : 'Brightspace 还没登录或登录已过期，暂时同步不了。登录后会自动继续。'),
         h('a', { class: 'btn small', href: `${BASE_URL}/d2l/home`, target: '_blank', rel: 'noopener' }, '打开 Brightspace 登录'));
     } else {
       fill(b, 

@@ -1,5 +1,5 @@
 // 后台：每 30 分钟同步一次；更新图标角标；到期提醒、每日计划、课件 / 公告 / 成绩 / 截止时间变动提醒。
-import { BASE_URL, createClient } from './lib/api.js';
+import { BASE_URL, createClient, AuthRequiredError } from './lib/api.js';
 import { runSync } from './lib/sync.js';
 import { badgeCount, isDone, formatDue } from './lib/format.js';
 import { cloud, CloudError, compactSnapshot, mergeState, publicSettings } from './lib/cloud.js';
@@ -24,11 +24,97 @@ async function syncEvery() {
 }
 const DASHBOARD = 'src/dashboard/dashboard.html';
 
-// 备用请求方式：后台请求带不上登录态时，借一个已打开的 Brightspace 标签页去请求
-async function tabFetcher(url) {
+// ---------------- 后台自动登录 Brightspace ----------------
+// Brightspace 的登录状态过期后，只要 NYU 统一登录（NYU Login / Duo 的"记住这台设备"）还有效，
+// 打开一次 Brightspace 页面就会自动跳转、自动登录回来。这里在后台悄悄开一个不切换过去的标签页完成这一步，
+// 用完马上关掉；只有 NYU 真的要你输密码 / Duo 验证时，才提醒你手动登录。
+const isBsPage = (u) => !!u && u.startsWith(`${BASE_URL}/d2l/`) && !/\/d2l\/login/i.test(u);
+let helperTab = null; // { id, promise }
+let helperUsers = 0;
+let manualSync = false; // 你手动点的同步：刚失败过也再试一次
+
+async function waitForBrightspace(tabId, ms = 35000) {
+  const end = Date.now() + ms;
+  let clicked = false;
+  let stuckSince = 0;
+  while (Date.now() < end) {
+    let t;
+    try { t = await chrome.tabs.get(tabId); } catch { return false; } // 被你关掉了
+    if (t.status === 'complete' && isBsPage(t.url)) return true;
+    // 停在 NYU 登录页（读不到网址的外部页面）不动了：多半要输密码，不用干等
+    if (t.status === 'complete' && !isBsPage(t.url) && !/\/d2l\/login/i.test(t.url || '')) {
+      stuckSince ||= Date.now();
+      if (Date.now() - stuckSince > 12000) return false;
+    } else stuckSince = 0;
+    // 停在 Brightspace 自己的登录页：点一下"用 NYU 账号登录"
+    if (!clicked && t.status === 'complete' && t.url && /\/d2l\/login/i.test(t.url)) {
+      clicked = true;
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            const a = [...document.querySelectorAll('a[href], button')].find((x) => /shibboleth|saml|sso|nyu/i.test(`${x.getAttribute('href') || ''} ${x.textContent}`));
+            if (a) a.click();
+          }
+        });
+      } catch { /* ignore */ }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+async function openHelperTab() {
+  const url = `${BASE_URL}/d2l/home`;
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url, active: false }); // 不切换过去
+  } catch {
+    // Chrome 开着但一个窗口都没有：开一个最小化的窗口
+    const w = await chrome.windows.create({ url, focused: false, state: 'minimized' });
+    tab = w.tabs[0];
+  }
+  try { await chrome.storage.session.set({ helperTabId: tab.id }); } catch { /* ignore */ }
+  const ok = await waitForBrightspace(tab.id);
+  if (!ok) { closeHelperTab(tab.id); throw new AuthRequiredError(); }
+  return tab.id;
+}
+
+function closeHelperTab(id = helperTab?.id) {
+  if (id != null) chrome.tabs.remove(id).catch(() => {});
+  if (!helperTab || helperTab.id === id) helperTab = null;
+  chrome.storage.session?.remove('helperTabId').catch?.(() => {});
+}
+
+/** 同步、看作业详情期间用的 Brightspace 标签页：有现成的就用，没有就在后台开一个；fn 结束后关掉自己开的 */
+async function withHelperScope(fn) {
+  helperUsers++;
+  try { return await fn(); } finally {
+    helperUsers--;
+    if (!helperUsers && helperTab) { const { id } = await helperTab.promise.catch(() => ({})); closeHelperTab(id); }
+  }
+}
+
+async function brightspaceTab() {
   const tabs = await chrome.tabs.query({ url: `${BASE_URL}/*` });
-  const tab = tabs.find((t) => !t.discarded && t.status === 'complete') || tabs.find((t) => !t.discarded);
-  if (!tab) throw new Error('没有打开的 Brightspace 标签页');
+  const ready = tabs.find((t) => !t.discarded && t.status === 'complete' && isBsPage(t.url));
+  if (ready) return ready.id;
+  if (!helperTab) {
+    const { autoLoginFailedAt = 0 } = await chrome.storage.local.get('autoLoginFailedAt');
+    // 刚自动登录失败过（NYU 要你输密码）：半小时内不再反复开标签页，除非你手动点同步
+    if (Date.now() - autoLoginFailedAt < 30 * 60 * 1000 && !manualSync) throw new AuthRequiredError();
+    const p = openHelperTab().then((id) => ({ id }));
+    helperTab = { id: null, promise: p };
+    p.then(({ id }) => { if (helperTab?.promise === p) helperTab.id = id; chrome.storage.local.remove('autoLoginFailedAt'); },
+      () => { helperTab = null; chrome.storage.local.set({ autoLoginFailedAt: Date.now() }); });
+  }
+  return (await helperTab.promise).id;
+}
+
+// 备用请求方式：后台请求带不上登录态时，借一个 Brightspace 标签页去请求（没开着就在后台自动开一个）
+async function tabFetcher(url) {
+  const id = await brightspaceTab();
+  const tab = { id };
   const [res] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: async (u) => {
@@ -386,8 +472,8 @@ async function notifyLoginExpired() {
   notify('login', {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
-    title: never ? '需要登录 Brightspace' : 'Brightspace 登录已过期',
-    message: never ? '点这里打开 Brightspace 登录，登录后课程助手会自动开始同步。' : '点这里打开 Brightspace 重新登录，登录后会自动继续同步。',
+    title: never ? '需要登录 Brightspace' : '需要重新登录 NYU',
+    message: never ? '点这里打开 Brightspace 登录，登录后课程助手会自动开始同步。' : '后台自动登录没成功（NYU 需要你输入密码或 Duo 验证）。点这里登录一次，之后会自动继续同步。',
     priority: 1
   });
   await chrome.storage.local.set({ loginNotifiedAt: new Date().toISOString() });
@@ -514,11 +600,12 @@ function syncNow(reason, { forceMaterials = false } = {}) {
     const { data: prev = {}, settings = {} } = await chrome.storage.local.get(['data', 'settings']);
     await setStatus({ state: 'syncing', reason, startedAt });
     try {
+      manualSync = reason === 'manual';
       const client = createClient({ fallbackFetcher: tabFetcher });
-      const result = await runSync({ client, prev, settings, forceMaterials });
+      const result = await withHelperScope(() => runSync({ client, prev, settings, forceMaterials }));
       await chrome.storage.local.set({ data: result });
       await setStatus({ state: 'ok', error: null, lastAttempt: startedAt });
-      await chrome.storage.local.remove('loginNotifiedAt');
+      await chrome.storage.local.remove(['loginNotifiedAt', 'autoLoginFailedAt']);
       await recordUpdates(prev, result);
       await refreshBadge();
       const { settings: cur = {} } = await chrome.storage.local.get('settings');
@@ -566,6 +653,9 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   }
   syncNow('install');
 });
+
+// 插件意外重启时，上次后台开的标签页可能还在：关掉
+chrome.storage.session?.get('helperTabId').then(({ helperTabId }) => { if (helperTabId != null && !helperTab) closeHelperTab(helperTabId); }).catch(() => {});
 
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarm();
@@ -695,9 +785,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     // 点开一项：读老师写的要求、附件、评分标准，存一份在本机，下次秒开
     (async () => {
       try {
+        manualSync = true; // 你点开的，登录过期也值得在后台试一次
         const client = createClient({ fallbackFetcher: tabFetcher });
-        await client.init();
-        const d = await fetchDetail(client, msg.item);
+        const d = await withHelperScope(async () => { await client.init(); return fetchDetail(client, msg.item); });
         const { details = {} } = await chrome.storage.local.get('details');
         await chrome.storage.local.set({ details: putCache(details, msg.item.id, d) });
         sendResponse({ ok: true, detail: d });
