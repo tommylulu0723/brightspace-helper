@@ -4,14 +4,22 @@ import { buildPlan } from '/lib/plan.js';
 import { setLang, getLang, guessLang, translatePage } from '/lib/i18n.js';
 
 // 语言：账号里存的 > 这台设备上次选的 > 浏览器语言
-let savedLang = null;
-try { savedLang = localStorage.getItem('ch_lang'); } catch { /* ignore */ }
+// 网址里的 ?lang= 优先：iPad / iPhone 添加到主屏幕后 localStorage 有时存不住，
+// 以前"按账号语言刷新一次"会因此无限刷新，看起来就是一打开就闪退
+const urlLang = new URLSearchParams(location.search).get('lang');
+let savedLang = /^(zh|en)$/.test(urlLang || '') ? urlLang : null;
+try { savedLang ||= localStorage.getItem('ch_lang'); } catch { /* ignore */ }
 setLang(savedLang || guessLang());
 translatePage(document.body);
 async function switchLang(l) {
   try { localStorage.setItem('ch_lang', l); } catch { /* ignore */ }
   if (token) { try { await fetch('/api/me', { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ lang: l }) }); } catch { /* ignore */ } }
-  location.reload();
+  reloadWithLang(l);
+}
+function reloadWithLang(l) {
+  const u = new URL(location.href);
+  u.searchParams.set('lang', l);
+  location.replace(u.href);
 }
 for (const b of document.querySelectorAll('[data-lang]')) {
   b.setAttribute('aria-pressed', String(b.dataset.lang === getLang()));
@@ -249,7 +257,8 @@ async function start() {
   }
   state = { ...(state || {}), me: me.user };
   // 账号里的语言和这台设备不一样时，以账号为准（换设备也是同一种语言）
-  if (me.user.lang && me.user.lang !== getLang() && !savedLang) { try { localStorage.setItem('ch_lang', me.user.lang); } catch { /* ignore */ } location.reload(); return; }
+  // 网址里已经带了语言就不再刷新（最多刷新一次，不会循环）
+  if (me.user.lang && me.user.lang !== getLang() && !savedLang && !urlLang) { try { localStorage.setItem('ch_lang', me.user.lang); } catch { /* ignore */ } reloadWithLang(me.user.lang); return; }
   const ann = me.announcement;
   $('announce').hidden = !ann;
   $('announce').textContent = ann || '';
