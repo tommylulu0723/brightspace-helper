@@ -4,6 +4,8 @@ import { htmlToPlain, gradeTone } from '../lib/extras.js';
 import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor, bsWeighted } from '../lib/syllabus.js';
 import { h, icon, I, toast } from './ui.js';
 
+// 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
+const PARSER_V = 2;
 const RETRY_MS = { found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
@@ -151,9 +153,11 @@ export async function fileText(file) {
 export async function readSyllabus(store, courseId, materials) {
   const at = Date.now();
   let file = null;       // 第一个像 syllabus 的东西，读不出权重时也告诉用户在哪
-  const tryText = (text, src) => {
+  // 所有像 syllabus 的地方都读一遍，挑最像"成绩构成"的那份（不是读到第一份就停）
+  let best = null;
+  const tryText = (text, src, rank) => {
     const w = text ? parseWeights(text) : null;
-    return w ? { status: 'found', file: src, cats: w.cats, kind: w.kind, at } : null;
+    if (w && (!best || w.score + rank > best.rank)) best = { rank: w.score + rank, status: 'found', file: src, cats: w.cats, kind: w.kind, at, v: PARSER_V };
   };
   try {
     const src = await store.syllabusSources(courseId);
@@ -162,13 +166,9 @@ export async function readSyllabus(store, courseId, materials) {
       if (src.attachment) {
         const s = { name: src.attachment.name || 'Syllabus', where: 'overview' };
         file ||= s;
-        const hit = tryText(await fileText(src.attachment).catch(() => ''), s);
-        if (hit) return hit;
+        tryText(await fileText(src.attachment).catch(() => ''), s, 3);
       }
-      if (src.html) {
-        const hit = tryText(htmlText(src.html), { name: '', where: 'overview' });
-        if (hit) return hit;
-      }
+      if (src.html) tryText(htmlText(src.html), { name: '', where: 'overview' }, 3);
     }
     for (const c of syllabusCandidates(materials)) {
       const s = { name: c.title || c.filename, open: c.open, where: 'content' };
@@ -176,13 +176,14 @@ export async function readSyllabus(store, courseId, materials) {
       if (!c.readable || !c.download) continue;
       const r = await store.fetchFile(c.download);
       if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
-      const hit = tryText(await fileText(r.file).catch(() => ''), s);
-      if (hit) return hit;
+      tryText(await fileText(r.file).catch(() => ''), s, c.strong ? 3 : 0);
     }
+    if (best) { delete best.rank; return best; }
   } catch (e) {
-    return { status: 'error', code: 'ERROR', error: e?.message || String(e), file, at };
+    if (best) { delete best.rank; return best; }
+    return { status: 'error', code: 'ERROR', error: e?.message || String(e), file, at, v: PARSER_V };
   }
-  return file ? { status: 'unreadable', file, at } : { status: 'notfound', at };
+  return file ? { status: 'unreadable', file, at, v: PARSER_V } : { status: 'notfound', at, v: PARSER_V };
 }
 
 let autoRunning = false;
@@ -196,12 +197,13 @@ export async function autoReadSyllabi(store, state, { force = null } = {}) {
       if (c.custom || String(c.id).startsWith('__')) continue;
       const { syllabus = {} } = await store.get(['syllabus']);
       const cur = syllabus[c.id];
-      const due = !cur || Date.now() - (cur.at || 0) > (RETRY_MS[cur.status] || RETRY_MS.error);
+      const due = !cur || cur.v !== PARSER_V || Date.now() - (cur.at || 0) > (RETRY_MS[cur.status] || RETRY_MS.error);
       if (force ? force !== c.id : !due) continue;
       const res = await readSyllabus(store, c.id, state.data.materials?.[c.id]);
       // 登录过期：这一轮都别试了，也不覆盖以前读到的结果
       if (res.code === 'AUTH_REQUIRED') { if (force) toast('需要先登录 Brightspace 才能读取 syllabus'); break; }
-      if (res.status !== 'found' && cur?.status === 'found' && !force) { res.cats = cur.cats; res.kind = cur.kind; res.file = cur.file; res.status = 'found'; }
+      // 这次没读到（比如临时出错）但以前用同一版逻辑读到过：留着以前的
+      if (res.status !== 'found' && cur?.status === 'found' && cur.v === PARSER_V && !force) { res.cats = cur.cats; res.kind = cur.kind; res.file = cur.file; res.status = 'found'; }
       const fresh = (await store.get(['syllabus'])).syllabus || {};
       await store.set({ syllabus: { ...fresh, [c.id]: res } });
     }

@@ -17,9 +17,10 @@ const SYL_WEAK = /course\s*(outline|information|info|overview|guide|policies|pol
 const READABLE = new Set(['pdf', 'docx', 'html', 'htm', 'txt', 'md']);
 
 /** materials: { modules: [{ path: [...], topics: [...] }] } → 按可能性排好的候选文件（最多 max 个） */
-export function syllabusCandidates(materials, max = 4) {
+export function syllabusCandidates(materials, max = 6) {
   const out = [];
-  for (const m of materials?.modules || []) {
+  const mods = materials?.modules || [];
+  for (const m of mods) {
     const pathText = (m.path || []).join(' / ');
     for (const t of m.topics || []) {
       const own = `${t.title || ''} ${t.filename || ''}`;
@@ -34,6 +35,17 @@ export function syllabusCandidates(materials, max = 4) {
       if (t.kind === 'link') score -= 20;
       if (t.ext === 'pdf' || t.ext === 'docx') score += 5;
       out.push({ id: t.id, title: t.title, filename: t.filename || '', ext: t.ext || '', kind: t.kind, open: t.open, download: t.download, readable, strong: SYL_STRONG.test(own) || SYL_STRONG.test(pathText), score });
+    }
+  }
+  // 名字上看不出来：老师常把 syllabus 放在第一个章节里，前几个能读的文档也看一眼
+  if (!out.some((c) => c.readable)) {
+    let extra = 0;
+    for (const m of mods.slice(0, 2)) {
+      for (const t of m.topics || []) {
+        if (extra >= 3 || t.kind !== 'file' || !READABLE.has(t.ext) || out.some((c) => c.id === t.id)) continue;
+        out.push({ id: t.id, title: t.title, filename: t.filename || '', ext: t.ext || '', kind: t.kind, open: t.open, download: t.download, readable: true, strong: false, score: 5 - extra });
+        extra++;
+      }
     }
   }
   return out.sort((a, b) => b.score - a.score).slice(0, max);
@@ -116,7 +128,11 @@ function pairsOf(lines, unit) {
   return out;
 }
 
-function bestWindow(pairs, lines, okSum) {
+// 像半句话的"名称"（评分标准里的 "clarity of the answer and the logic 25%"）：不是成绩类别
+const FRAGMENT_RE = /^[a-z].*\s.*\s|[,;]|\b(the|and|of|to|a|an|or|with|in|is|are)$/;
+const RUBRIC_RE = /rubric|criteria|criterion|will be (graded|evaluated|assessed) (on|based)|评分标准/i;
+
+function bestWindow(pairs, lines, okSum, bonus = 0) {
   const list = pairs.filter((p) => !p.total);
   let best = null;
   for (let i = 0; i < list.length; i++) {
@@ -126,36 +142,85 @@ function bestWindow(pairs, lines, okSum) {
       sum += list[j].val;
       const n = j - i + 1;
       if (n < 2 || !okSum(sum, list[i].line, list[j].line)) continue;
-      const names = new Set(list.slice(i, j + 1).map((p) => p.label.toLowerCase()));
+      const win = list.slice(i, j + 1);
+      const names = new Set(win.map((p) => p.label.toLowerCase()));
       if (names.size < n) continue; // 同一个名称出现两次：多半不是一张权重表
-      const head = lines.slice(Math.max(0, list[i].line - 6), list[i].line + 1).join(' ');
-      const known = list.slice(i, j + 1).filter((p) => KNOWN_RE.test(p.label)).length;
-      const score = (GRADING_RE.test(head) ? 10 : 0) + known * 2 + n - (list[j].line - list[i].line) / 20;
-      if (!best || score > best.score) best = { score, items: list.slice(i, j + 1), sum, known };
+      const head = lines.slice(Math.max(0, list[i].line - 8), list[i].line + 1).join(' ');
+      const known = win.filter((p) => KNOWN_RE.test(p.label)).length;
+      const frag = win.filter((p) => FRAGMENT_RE.test(p.label)).length;
+      const heading = GRADING_RE.test(head);
+      const score = bonus + (heading ? 10 : 0) + known * 2 + n - frag * 3 - (RUBRIC_RE.test(head) ? 8 : 0) - (list[j].line - list[i].line) / 20;
+      if (!best || score > best.score) best = { score, items: win, sum, known, heading, frag };
     }
   }
   return best;
 }
 
 /**
- * 返回 { cats: [{ name, weight }], kind: 'percent' | 'points', total } 或 null
- * 只认"加起来正好是 100%"（或一组分数）的一段，避免把迟交扣分、等级线当成权重。
+ * 表格里每行只写数字、百分号在表头的写法：
+ *   Assessment Overview   % of total grade (100%)   Aligns with …
+ *   MIDTERM EXAM          25                        1, 2
+ *   TOTAL                 100
+ * pick = 'first' | 'last'：一行末尾有好几个数字时，哪个是权重
+ */
+function bareRows(lines, pick) {
+  const out = [];
+  lines.forEach((line, li) => {
+    const m = /^(.*?[A-Za-z\u4e00-\u9fff)\]:.]) *[\s|]((?:\d{1,3}(?:\.\d+)?\s*%?(?:\s*[,&]\s*|\s+|$))+)$/.exec(line);
+    if (!m) return;
+    // "25 1, 2" → ["25", "1,2"]；带逗号的是别的列（对应的教学目标之类）
+    const toks = [];
+    for (const t of m[2].trim().split(/\s+/)) { if (toks.length && /[,&]$/.test(toks[toks.length - 1])) toks[toks.length - 1] += t; else toks.push(t); }
+    const pure = toks.map((t, i) => ({ t, i })).filter((x) => /^\d{1,3}(\.\d+)?%?$/.test(x.t));
+    if (!pure.length) return;
+    const chosen = pick === 'first' ? pure[0] : pure[pure.length - 1];
+    const val = parseFloat(chosen.t);
+    if (!(val > 0) || val > 100) return;
+    // 权重前面的数字是名称的一部分（"Essay 1   20"）
+    const label = cleanLabel(`${m[1]} ${toks.slice(0, chosen.i).join(' ')}`);
+    if (!label) return;
+    out.push({ label, val, line: li, total: TOTAL_RE.test(label) });
+  });
+  return out;
+}
+
+const TABLE_HEAD_RE = /%|percent|weight|\bpoints?\b|\bpts\b|of (the |your )?(total|final|course) grade|占比|权重|比例|分值/i;
+
+/**
+ * 返回 { cats: [{ name, weight }], kind: 'percent' | 'table' | 'points', total, score } 或 null
+ * 只认"加起来正好是 100%"（或一组分数）的一段，避免把迟交扣分、等级线、评分标准当成权重；
+ * 一份文件里有好几段都像时，挑最像成绩构成的那段。
  */
 export function parseWeights(text) {
   const lines = norm(text).split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim());
+  const cands = [];
   const pct = bestWindow(pairsOf(lines, '%'), lines, (s) => Math.abs(s - 100) <= 0.6);
-  if (pct && pct.known >= 1) {
-    return { kind: 'percent', total: 100, cats: pct.items.map((p) => ({ name: p.label, weight: p.val })) };
+  if (pct) cands.push({ kind: 'percent', ...pct });
+  for (const pick of ['first', 'last']) {
+    const rows = bareRows(lines, pick);
+    const totals = rows.filter((r) => r.total);
+    const ok = (s, first, last) => {
+      if (Math.abs(s - 100) > 0.6) return false;
+      const totalRow = totals.some((t) => t.line > last && t.line - last <= 4 && Math.abs(t.val - s) <= 0.6);
+      const header = TABLE_HEAD_RE.test(lines.slice(Math.max(0, first - 8), first).join(' '));
+      return totalRow || header;
+    };
+    const t = bestWindow(rows, lines, ok, 4);
+    if (t) cands.push({ kind: 'table', ...t });
   }
   // 按分数给的（Midterm 100 points …）：要有"总分"对得上，或者加起来是个整数
   const ptsPairs = pairsOf(lines, 'pts');
-  const totals = new Set(ptsPairs.filter((p) => p.total).map((p) => p.val));
-  const pts = bestWindow(ptsPairs, lines, (s) => totals.has(s) || [100, 200, 300, 400, 500, 1000].includes(s));
-  if (pts && pts.known >= 2 && pts.items.length >= 3) {
-    return { kind: 'points', total: pts.sum, cats: pts.items.map((p) => ({ name: p.label, weight: Math.round((p.val / pts.sum) * 1000) / 10 })) };
-  }
-  if (pct) return { kind: 'percent', total: 100, cats: pct.items.map((p) => ({ name: p.label, weight: p.val })) };
-  return null;
+  const ptTotals = new Set(ptsPairs.filter((p) => p.total).map((p) => p.val));
+  const pts = bestWindow(ptsPairs, lines, (s) => ptTotals.has(s) || [100, 200, 300, 400, 500, 1000].includes(s));
+  if (pts && pts.known >= 2 && pts.items.length >= 3) cands.push({ kind: 'points', ...pts, score: pts.score - 2 });
+  // 至少要有一个认识的类别名（exam / assignment / project …），或者上面有"Grading"之类的标题，而且不能大半是半句话
+  const good = cands.filter((c) => (c.known >= 1 || c.heading) && c.frag * 2 <= c.items.length).sort((x, y) => y.score - x.score)[0];
+  if (!good) return null;
+  const total = good.kind === 'points' ? good.sum : 100;
+  return {
+    kind: good.kind, total, score: Math.round(good.score * 10) / 10,
+    cats: good.items.map((p) => ({ name: p.label, weight: good.kind === 'points' ? Math.round((p.val / good.sum) * 1000) / 10 : p.val }))
+  };
 }
 
 // ---------------- 3. 成绩项归类 ----------------

@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.9.1',
+    d: '2026-11-29',
+    items: [
+      '读 syllabus 更准了：能读懂"每行只写数字、百分号在表头"的权重表，不会再把评分标准当成权重',
+      '会把所有像 syllabus 的文件都读一遍，挑最像成绩构成的那份；之前自动读到的结果会重新读一次'
+    ],
+    en: [
+      'Better syllabus reading: handles grade tables where rows have bare numbers and the % is only in the header, and no longer mistakes a rubric for the grade breakdown',
+      'Reads every syllabus-like file and picks the one that best matches a grade breakdown; earlier automatic results are re-read once'
+    ]
+  },
+  {
     v: '1.9.0',
     d: '2026-11-29',
     items: [

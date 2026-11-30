@@ -25,6 +25,39 @@ test('百分比在前、带冒号、写成句子', () => {
   assert.equal(W('Evaluation. Homework assignments are worth 30% of your grade. There will be two midterm exams, which together count for 35%. The final exam accounts for 35%. A grade of 70% or above is needed to pass.'), 'Homework assignments=30 | midterm exams=35 | final exam=35');
 });
 
+test('真实例子：表格每行只写数字、百分号在表头；后面的评分标准（4 个 25%）不能当成权重', () => {
+  const t = `DEFINING PERFORMANCE
+Course Learning Outcomes Assessment
+Assessment Overview % of total Aligns with
+grade Course
+(100%) Learning
+Outcome(s)
+MIDTERM EXAM 25 1, 2
+FINAL EXAM 25 1, 2
+Scavenger Hunt 30 2, 3
+Professional Sports Assignment 10 1, 2, 3
+Consumer Behavior Assignment 10 1, 2, 3
+TOTAL 100
+
+Written assignments will be evaluated on four criteria:
+how directly and completely the 25%
+clarity of the answer and the logic 25%
+quality, relevance, and 25%
+depth, insight, and compelling 25%`;
+  assert.equal(W(t), 'MIDTERM EXAM=25 | FINAL EXAM=25 | Scavenger Hunt=30 | Professional Sports Assignment=10 | Consumer Behavior Assignment=10');
+  assert.equal(parseWeights(t.split('Written assignments')[1]), null, '只有评分标准时不认');
+  const cats = parseWeights(t).cats;
+  const m = matchItems(cats, [{ id: '1', name: 'PROFESSIONAL SPORTS ASSIGNMENT' }, { id: '2', name: 'MIDTERM DUE' }, { id: '3', name: 'Final Exam' }, { id: '4', name: 'Consumer Behavior' }, { id: '5', name: 'SCAVENGER HUNT PART 2' }]);
+  assert.deepEqual(m, { 1: 3, 2: 0, 3: 1, 4: 4, 5: 2 });
+});
+
+test('只写数字的表格：名称带编号、权重在最后一列；没有表头也没有合计行的不认', () => {
+  assert.equal(W('Assignment Weight\nEssay 1 20\nEssay 2 25\nEssay 3 30\nParticipation 25'), 'Essay 1=20 | Essay 2=25 | Essay 3=30 | Participation=25');
+  assert.equal(W('Requirement Due\nPaper 40\nExam 60\nTotal 100'), 'Paper=40 | Exam=60');
+  assert.equal(parseWeights('Room 40\nBuilding 60'), null);
+  assert.equal(parseWeights('Class schedule\nWeek 10\nWeek 20\nWeek 30\nWeek 40'), null);
+});
+
 test('一行里写了好几项', () => {
   assert.equal(W('Grade breakdown: Problem Sets 30%, Quizzes 15%, Midterm 25%, and Final Exam 30%.'), 'Problem Sets=30 | Quizzes=15 | Midterm=25 | Final Exam=30');
   assert.equal(W('Grading: 40% homework; 20% midterm; 40% final exam'), 'homework=40 | midterm=20 | final exam=40');
