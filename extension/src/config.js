@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.9.3',
+    d: '2026-11-30',
+    items: [
+      '成绩列表里每一项后面多了一个下拉框，可以直接改它算在哪一类',
+      '名字里看不出类型的成绩（比如 "Page Layout"）会默认算作作业',
+      '能读懂"Midterm 20% or 25%"这种给了两种权重的 syllabus'
+    ],
+    en: [
+      'Each graded item now has a dropdown to change which category it counts toward',
+      'Grades whose names don\'t say what they are (e.g. "Page Layout") default to the assignments category',
+      'Handles syllabi that give two possible weights, like "Midterm 20% or 25%"'
+    ]
+  },
+  {
     v: '1.9.2',
     d: '2026-11-30',
     items: [

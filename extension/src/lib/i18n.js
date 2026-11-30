@@ -340,6 +340,10 @@ const D = [
   // ---------- 加权成绩（syllabus 权重） ----------
   ['允许读取 {}', 'Allow reading {}'], ['正在读取 syllabus…', 'Reading the syllabus…'],
   ['这门课的 syllabus 是一个外部网页（{}）。Chrome 要你同意一次，课程助手才能读这个网站；只用来读 syllabus。', 'This course\'s syllabus is an external web page ({}). Chrome needs your OK once before Course Helper can read that site; it\'s only used to read the syllabus.'],
+  ['未归类', 'Uncategorized'], ['这一项算在哪一类', 'Which category this counts toward'],
+  ['* syllabus 给了两种权重：', '* The syllabus gives two possible weights: '],
+  ['。这里先按加起来是 100% 的那一组算，实际用哪个看 syllabus 的说明，可以在"修改权重"里改。', '. For now this uses the set that adds up to 100%; check the syllabus for which applies and change it under "Edit weights".'],
+  ['有 {} 项成绩还没归类，没算进去。在下面的成绩列表里，给它选一个类别就行。', '{} graded items aren\'t categorized yet and aren\'t counted. Pick a category for them in the list below.'],
   ['加权成绩', 'Weighted grade'], ['待确认', 'Unconfirmed'], ['来源：', 'Source: '], ['课程概览', 'course overview'], ['（课程概览）', ' (course overview)'],
   ['确认 / 修改权重', 'Confirm / edit weights'], ['修改权重', 'Edit weights'], ['手动填写权重', 'Enter weights manually'], ['重新读取 syllabus', 'Re-read syllabus'],
   ['正在重新读取 syllabus…', 'Re-reading the syllabus…'], ['需要先登录 Brightspace 才能读取 syllabus', 'Log in to Brightspace first to read the syllabus'],

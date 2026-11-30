@@ -20,7 +20,7 @@ import { renderGate, resetGate } from './gate.js';
 import { openFeedback, buildDiagnostics } from './feedback.js';
 import { startTour } from './tour.js';
 import { openDetail } from './detail.js';
-import { autoReadSyllabi, courseWeighted, weightPanel } from './syllabus.js';
+import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
 import { loadLang, loadTheme, applyTheme, THEMES } from '../lang.js';
 import { translatePage, getLang, setLang } from '../lib/i18n.js';
@@ -838,11 +838,11 @@ function renderGrades(ctx) {
     cg?.final ? null : weightPanel({ state, store, courseId: ui.course, syllabus: state.syllabus, target: ui.target || 90, onTarget: (v) => { ui.target = v; saveUi(); render(); } }),
     h('div', { class: 'grade-actions' }, h('a', { class: 'btn', href: `${BASE_URL}/d2l/lms/grades/my_grades/main.d2l?ou=${ui.course}`, target: '_blank', rel: 'noopener' }, icon(I.external, 15), '在 Brightspace 打开成绩册')),
     cg?.items?.length
-      ? h('div', { class: 'card-list' }, ...cg.items.map((it) => gradeRow({ ...it, courseId: ui.course }, colors, names, false)))
+      ? h('div', { class: 'card-list' }, ...cg.items.map((it) => gradeRow({ ...it, courseId: ui.course }, colors, names, false, cg.final ? null : categoryPicker({ state, store, courseId: ui.course, syllabus: state.syllabus, item: it }))))
       : h('div', { class: 'empty' }, h('strong', {}, '这门课还没有出分'), h('span', {}, '老师发布成绩后，下一次同步就会出现在这里，并提醒你。')));
 }
 
-function gradeRow(it, colors, names, showCourse) {
+function gradeRow(it, colors, names, showCourse, picker = null) {
   const tone = gradeTone(it.pct);
   return h('div', { class: 'row grade-row' },
     h('div', { class: 'body' },
@@ -852,6 +852,7 @@ function gradeRow(it, colors, names, showCourse) {
         it.date ? h('span', {}, `${shortDate(it.date)} 出分`) : null,
         it.feedback ? h('span', { class: 'chip neutral' }, '有评语') : null)),
     h('div', { class: 'grade-score' },
+      picker,
       h('b', {}, scoreText(it)),
       it.pct != null ? h('span', { class: `chip ${tone}` }, `${it.pct}%`) : it.displayed && it.num != null ? h('span', { class: 'muted' }, it.displayed) : null));
 }

@@ -58,6 +58,20 @@ test('只写数字的表格：名称带编号、权重在最后一列；没有�
   assert.equal(parseWeights('Class schedule\nWeek 10\nWeek 20\nWeek 30\nWeek 40'), null);
 });
 
+test('真实例子：同一类给了两种权重（Midterm: 20% or 25%）；名字看不出类型的成绩归到作业', () => {
+  const t = 'Grading\nAssignments: 35%\nFinal project: 10%\nMidterm: 20% or 25%\nFinal exam: 25% or 30%\nWhichever exam you do better on counts more.';
+  const r = parseWeights(t);
+  assert.equal(r.cats.map((c) => `${c.name}=${c.weight}`).join(' | '), 'Assignments=35 | Final project=10 | Midterm=25 | Final exam=30');
+  assert.deepEqual(r.cats[2].alt, [20]);
+  // 两个都取大的加不到 100 时，换一种取法
+  assert.equal(W('Grading\nHomework 40%\nMidterm 25% or 35%\nFinal 25% or 35%'), 'Homework=40 | Midterm=35 | Final=25');
+  assert.equal(W('Grading\n35% Assignments\n10% Final project\n20% or 25% Midterm\n25% or 30% Final exam'), 'Assignments=35 | Final project=10 | Midterm=25 | Final exam=30');
+  const items = [{ id: '1', name: 'Page Layout' }, { id: '2', name: 'Vector Graphics' }, { id: '3', name: 'Fall 2026 Midterm Exam- Requires Respondus LockDown Browser' }, { id: '4', name: 'CSS' }, { id: '5', name: 'HTML-Part I' }, { id: '6', name: 'Final Project Proposal' }, { id: '7', name: 'Final Exam' }];
+  assert.deepEqual(matchItems(r.cats, items), { 1: 0, 2: 0, 3: 2, 4: 0, 5: 0, 6: 1, 7: 3 });
+  // 没有唯一的"作业"类时不乱归；Brightspace 里是测验的归到 quiz 类
+  assert.deepEqual(matchItems([{ name: 'Homework' }, { name: 'Assignments' }, { name: 'Quizzes' }], [{ id: 'a', name: 'CSS' }, { id: 'b', name: 'Week 3 check' }], { b: 'quiz' }), { b: 2 });
+});
+
 test('一行里写了好几项', () => {
   assert.equal(W('Grade breakdown: Problem Sets 30%, Quizzes 15%, Midterm 25%, and Final Exam 30%.'), 'Problem Sets=30 | Quizzes=15 | Midterm=25 | Final Exam=30');
   assert.equal(W('Grading: 40% homework; 20% midterm; 40% final exam'), 'homework=40 | midterm=20 | final exam=40');

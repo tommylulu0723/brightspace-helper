@@ -5,7 +5,7 @@ import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor,
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 3;
+const PARSER_V = 4;
 const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
@@ -250,11 +250,58 @@ export function courseWeighted(state, courseId, syllabus = {}) {
   const items = state.data?.grades?.[courseId]?.items || [];
   const saved = state.settings?.weights?.[courseId];
   const syl = syllabus[courseId] || null;
-  if (saved?.cats?.length) return { mode: 'manual', cats: saved.cats, assign: saved.assign || {}, confirmed: true, syl, result: weightedGrade(saved.cats, items, saved.assign || {}) };
+  const hints = gradeHints(state, courseId, items);
+  // 你只改了某几项的归类、还没确认权重：权重继续跟着 syllabus 走
+  const auto = syl?.status === 'found' && syl.cats?.length ? syl.cats : null;
+  if (saved?.cats?.length && (saved.confirmed !== false || !auto)) return { mode: 'manual', cats: saved.cats, assign: saved.assign || {}, confirmed: saved.confirmed !== false, syl, hints, result: weightedGrade(saved.cats, items, saved.assign || {}, hints) };
   const bs = bsWeighted(items);
-  if (bs) return { mode: 'bs', cats: null, assign: {}, confirmed: true, syl, result: bs };
-  if (syl?.status === 'found' && syl.cats?.length) return { mode: 'syllabus', cats: syl.cats, assign: {}, confirmed: false, syl, result: weightedGrade(syl.cats, items) };
-  return { mode: null, cats: null, assign: {}, confirmed: false, syl, result: null };
+  if (bs && !saved) return { mode: 'bs', cats: null, assign: {}, confirmed: true, syl, hints, result: bs };
+  if (auto) {
+    // 类别没变（名字一样）时，之前手动改的归类继续有效
+    const same = saved?.cats?.length === auto.length && saved.cats.every((c, i) => c.name === auto[i].name);
+    const assign = same ? saved.assign || {} : {};
+    return { mode: 'syllabus', cats: auto, assign, confirmed: false, syl, hints, result: weightedGrade(auto, items, assign, hints) };
+  }
+  return { mode: null, cats: null, assign: {}, confirmed: false, syl, hints, result: null };
+}
+
+/** 成绩册里的每一项，在 Brightspace 里是作业箱还是测验（按名字对上的才算） */
+function gradeHints(state, courseId, items) {
+  const key = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
+  const kinds = new Map();
+  for (const it of state.data?.items || []) {
+    if (String(it.courseId) !== String(courseId)) continue;
+    const src = it.source || String(it.id || '').split(':')[0];
+    if (src === 'dropbox') kinds.set(key(it.title), 'assignment');
+    else if (src === 'quiz' && !kinds.has(key(it.title))) kinds.set(key(it.title), 'quiz');
+  }
+  const out = {};
+  for (const g of items) { const k = kinds.get(key(g.name)); if (k) out[g.id] = k; }
+  return out;
+}
+
+/**
+ * 成绩列表里每一项后面的"算在哪一类"下拉框：直接改，不用进弹窗。
+ * 返回 null 表示这门课没有类别可选（没读到权重 / 用的是 Brightspace 成绩册的权重）。
+ */
+export function categoryPicker({ state, store, courseId, syllabus, item }) {
+  const w = courseWeighted(state, courseId, syllabus);
+  if (!w.cats || item.num == null || !item.den) return null;
+  const cur = item.id in w.assign ? w.assign[item.id] : w.result?.used?.[item.id];
+  const sel = h('select', { class: `cat-pick${cur == null ? ' none' : ''}`, 'aria-label': `归类：${item.name}`, title: '这一项算在哪一类' },
+    cur == null ? h('option', { value: '' }, '未归类') : null,
+    ...w.cats.map((c, i) => h('option', { value: String(i), 'data-no-tr': '' }, c.name)),
+    h('option', { value: '-1' }, '不计入'));
+  sel.value = cur == null ? '' : String(cur);
+  sel.addEventListener('click', (e) => e.stopPropagation());
+  sel.addEventListener('change', async () => {
+    if (sel.value === '') return;
+    const { settings = {} } = await store.get(['settings']);
+    const prev = settings.weights?.[courseId];
+    const base = w.mode === 'manual' && prev ? prev : { cats: w.cats.map((c) => ({ name: c.name, weight: c.weight })), assign: { ...w.assign }, confirmed: false };
+    await store.setSettings({ weights: { ...(settings.weights || {}), [courseId]: { ...base, assign: { ...(base.assign || {}), [item.id]: Number(sel.value) }, at: Date.now() } } });
+  });
+  return sel;
 }
 
 const pct = (v) => (v == null ? '—' : `${v}%`);
@@ -264,7 +311,8 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
   const w = courseWeighted(state, courseId, syllabus);
   const items = state.data?.grades?.[courseId]?.items || [];
   const syl = w.syl;
-  const edit = () => weightsDialog({ state, store, courseId, cats: w.cats || [], assign: w.assign, items, fromSyllabus: w.mode === 'syllabus' });
+  const pending = !!w.cats && !w.confirmed;
+  const edit = () => weightsDialog({ state, store, courseId, cats: w.cats || [], assign: w.assign, items, hints: w.hints, fromSyllabus: pending });
   const reread = async (e) => {
     e.currentTarget.disabled = true;
     toast('正在重新读取 syllabus…');
@@ -277,7 +325,7 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
       syl.file.where === 'overview' ? (syl.file.name ? '（课程概览）' : '课程概览') : null)
     : null;
   const tools = h('div', { class: 'wp-tools' },
-    h('button', { type: 'button', class: `btn small${w.mode === 'syllabus' ? ' primary' : ''}`, onClick: edit }, w.mode === 'syllabus' ? '确认 / 修改权重' : w.cats ? '修改权重' : '手动填写权重'),
+    h('button', { type: 'button', class: `btn small${pending ? ' primary' : ''}`, onClick: edit }, pending ? '确认 / 修改权重' : w.cats ? '修改权重' : '手动填写权重'),
     h('button', { type: 'button', class: 'btn small ghost', onClick: reread }, icon(I.refresh, 14), '重新读取 syllabus'));
 
   if (!w.result) {
@@ -296,7 +344,8 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
 
   const r = w.result;
   const tone = gradeTone(r.pct);
-  const label = w.mode === 'manual' ? '按你确认的权重计算' : w.mode === 'bs' ? '按 Brightspace 成绩册里老师设的权重计算' : '按 syllabus 里的权重估算';
+  const label = w.mode === 'bs' ? '按 Brightspace 成绩册里老师设的权重计算' : pending ? '按 syllabus 里的权重估算' : '按你确认的权重计算';
+  const alts = (r.cats || []).filter((c) => c.alt?.length);
   const need = r.pct == null ? null : neededFor(r, target);
   const remaining = Math.round((r.totalWeight - r.coverage) * 10) / 10;
   const input = h('input', { type: 'number', min: '0', max: '100', step: '1', value: String(target), 'aria-label': '目标成绩（%）' });
@@ -309,26 +358,27 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
   return h('section', { class: 'weight-panel' },
     h('div', { class: 'wp-head' },
       h('div', { class: 'wp-main' },
-        h('h2', {}, '加权成绩', w.mode === 'syllabus' ? h('span', { class: 'chip warn' }, '待确认') : null),
+        h('h2', {}, '加权成绩', pending ? h('span', { class: 'chip warn' }, '待确认') : null),
         h('b', { class: `grade-num tone-${tone}` }, pct(r.pct)),
         h('p', { class: 'muted' }, r.pct == null ? '权重读到了，但还没有能算进去的成绩。' : `${label} · 已出分的部分占总成绩 ${r.coverage}%`),
         source),
       tools),
-    w.mode === 'syllabus' ? h('p', { class: 'wp-note' }, '这些权重是自动从 syllabus 里读出来的，可能读错或归错类。核对一下，点"确认 / 修改权重"后就一直按这个算。') : null,
+    pending ? h('p', { class: 'wp-note' }, '这些权重是自动从 syllabus 里读出来的，可能读错或归错类。核对一下，点"确认 / 修改权重"后就一直按这个算。') : null,
     r.cats ? h('div', { class: 'wp-cats' }, ...r.cats.map((c) => h('div', { class: `wp-cat${c.pct == null ? ' pending' : ''}` },
       h('span', { class: 'wp-name', 'data-no-tr': '' }, c.name),
-      h('span', { class: 'wp-weight' }, `${c.weight}%`),
+      h('span', { class: 'wp-weight' }, c.alt?.length ? `${c.weight}%*` : `${c.weight}%`),
       h('span', { class: 'wp-bar' }, h('span', { class: `tone-bg-${gradeTone(c.pct)}`, style: `width:${Math.max(0, Math.min(100, c.pct ?? 0))}%` })),
       h('span', { class: 'wp-score' }, c.pct == null ? '还没出分' : `${c.pct}%`),
       h('span', { class: 'muted small wp-n' }, c.n ? `${c.n} 项` : '')))) : null,
-    r.unassigned ? h('p', { class: 'wp-note warn' }, `有 ${r.unassigned} 项成绩没能归到任何一类，没算进去。点"${w.mode === 'syllabus' ? '确认 / 修改权重' : '修改权重'}"可以手动归类。`) : null,
+    alts.length ? h('p', { class: 'wp-note' }, h('span', {}, '* syllabus 给了两种权重：'), h('span', { 'data-no-tr': '' }, alts.map((c) => `${c.name} ${[c.weight, ...c.alt].sort((x, y) => x - y).join('% / ')}%`).join('，')), h('span', {}, '。这里先按加起来是 100% 的那一组算，实际用哪个看 syllabus 的说明，可以在"修改权重"里改。')) : null,
+    r.unassigned ? h('p', { class: 'wp-note warn' }, `有 ${r.unassigned} 项成绩还没归类，没算进去。在下面的成绩列表里，给它选一个类别就行。`) : null,
     r.cats && Math.abs(r.totalWeight - 100) > 0.6 ? h('p', { class: 'wp-note warn' }, `各部分权重加起来是 ${r.totalWeight}%，不是 100%，请检查一下。`) : null,
     r.pct != null && need != null ? h('div', { class: 'wp-target' }, h('label', {}, '目标总成绩', input, '%'), h('span', {}, needText)) : null,
     h('p', { class: 'muted small' }, '只是估算：去掉最低分、加分、出勤等特殊规则没有算进去，最终成绩以老师公布的为准。'));
 }
 
 // ---------------- 确认 / 修改权重 ----------------
-function weightsDialog({ state, store, courseId, cats, assign, items, fromSyllabus }) {
+function weightsDialog({ state, store, courseId, cats, assign, items, hints = {}, fromSyllabus }) {
   const rows = (cats.length ? cats : [{ name: '', weight: '' }, { name: '', weight: '' }]).map((c) => ({ name: c.name, weight: c.weight }));
   const picked = { ...assign };
   const list = h('div', { class: 'wd-rows' });
@@ -338,7 +388,7 @@ function weightsDialog({ state, store, courseId, cats, assign, items, fromSyllab
 
   const paintItems = () => {
     const names = rows.map((r) => r.name.trim());
-    const guess = matchItems(rows.map((r) => ({ name: r.name, weight: Number(r.weight) || 0 })), graded);
+    const guess = matchItems(rows.map((r) => ({ name: r.name, weight: Number(r.weight) || 0 })), graded, hints);
     itemsBox.replaceChildren(...(graded.length ? graded.map((it) => {
       const cur = it.id in picked ? picked[it.id] : guess[it.id] ?? '';
       const sel = h('select', { 'aria-label': `归类：${it.name}` },
@@ -373,6 +423,8 @@ function weightsDialog({ state, store, courseId, cats, assign, items, fromSyllab
   paintRows(); paintItems(); paintSum();
 
   const saved = !!state.settings?.weights?.[courseId];
+  // 弹窗一打开就把"自动猜的归类"填进去，保存后归类就固定下来，不会因为以后规则变了而悄悄改掉
+  for (const [id, idx] of Object.entries(matchItems(cats, graded, hints))) if (!(id in picked)) picked[id] = idx;
   const dlg = h('dialog', { class: 'dialog wide' },
     h('form', { class: 'custom-form wd', onSubmit: async (e) => {
       e.preventDefault();
@@ -385,7 +437,7 @@ function weightsDialog({ state, store, courseId, cats, assign, items, fromSyllab
       const a = {};
       for (const [id, idx] of Object.entries(picked)) { if (idx === -1) a[id] = -1; else if (remap[idx] != null) a[id] = remap[idx]; }
       const { settings = {} } = await store.get(['settings']);
-      await store.setSettings({ weights: { ...(settings.weights || {}), [courseId]: { cats: out.filter((_, i) => keep[i]), assign: a, at: Date.now() } } });
+      await store.setSettings({ weights: { ...(settings.weights || {}), [courseId]: { cats: out.filter((_, i) => keep[i]), assign: a, confirmed: true, at: Date.now() } } });
       dlg.close();
       toast('权重已保存，之后一直按这个算');
     } },

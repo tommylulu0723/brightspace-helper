@@ -74,6 +74,8 @@ const TOTAL_RE = /^(total|sum|overall|合计|总计|总分)\b/i;
 function cleanLabel(s) {
   let t = String(s || '')
     .replace(/\([^)]*\)/g, ' ')                       // 括号里的补充说明
+    .replace(/(\s*\d+(?:\.\d+)?\s*%\s*(?:or|\/|either)?)+\s*$/i, ' ')   // "Midterm: 20% or" → "Midterm:"
+    .replace(/\s+(either|or)\s*$/i, ' ')
     .replace(/^[\s•·●○▪■□◦*\-–>|]+/, '')
     .replace(/^(\(?\d{1,2}[.)]|[a-z][.)]|[ivx]{1,4}[.)])\s+/i, '')
     .replace(/\s*(?:[:=|\-.…·_]|\.{2,})+\s*$/, '')
@@ -111,6 +113,11 @@ function pairsOf(lines, unit) {
       if (unit === 'pts' && val <= 0) continue;
       hits.push({ val, before, after });
     }
+    // "Midterm: 20% or 25%"：同一类给了两种权重，合成一项，另一个数记在 alt 里
+    for (let i = hits.length - 1; i > 0; i--) {
+      const between = hits[i].before.slice(line.length - hits[i - 1].after.length);
+      if (/^\s*(or|\/)\s*$/i.test(between)) { hits[i - 1] = { ...hits[i - 1], after: hits[i].after, alt: [...(hits[i].alt || []), hits[i].val] }; hits.splice(i, 1); }
+    }
     if (!hits.length) return;
     // 一行里写了好几项（"Problem Sets 30%, Quizzes 15%, Midterm 25%"）：每个数字配它前面（或后面）那一段
     if (hits.length > 1) {
@@ -124,7 +131,7 @@ function pairsOf(lines, unit) {
       const sides = ['before', 'after'].map((side) => hits.map((_, i) => trim(seg(i, side)))).filter((ls) => ls.every(Boolean));
       const known = (ls) => ls.filter((l) => KNOWN_RE.test(l)).length;
       const labels = sides.sort((x, y) => known(y) - known(x))[0];
-      if (labels) { labels.forEach((label, i) => out.push({ label, val: hits[i].val, line: li, total: TOTAL_RE.test(label) })); return; }
+      if (labels) { labels.forEach((label, i) => out.push({ label, val: hits[i].val, alt: hits[i].alt, line: li, total: TOTAL_RE.test(label) })); return; }
     }
     const h = hits[0];
     let label = cleanLabel(h.before) || cleanLabel(h.after.replace(re, ' '));
@@ -138,7 +145,7 @@ function pairsOf(lines, unit) {
       re.lastIndex = 0;
     }
     if (!label) return;
-    out.push({ label, val: h.val, line: li, total: TOTAL_RE.test(label) });
+    out.push({ label, val: h.val, alt: h.alt, line: li, total: TOTAL_RE.test(label) });
   });
   return out;
 }
@@ -147,17 +154,35 @@ function pairsOf(lines, unit) {
 const FRAGMENT_RE = /^[a-z].*\s.*\s|[,;]|\b(the|and|of|to|a|an|or|with|in|is|are)$/;
 const RUBRIC_RE = /rubric|criteria|criterion|will be (graded|evaluated|assessed) (on|based)|评分标准/i;
 
+/** 有的类别给了两种权重（alt）：找一组加起来能过 okSum 的取法，返回每项用的数；找不到返回 null */
+function pickVals(win, ok) {
+  const alts = win.map((p, i) => (p.alt?.length ? i : -1)).filter((i) => i >= 0).slice(0, 5);
+  const base = win.map((p) => p.val);
+  const opts = (i) => [win[i].val, ...win[i].alt];
+  // 先试"都取较大的"（最常见：考得好的那门占比高），再试其他组合
+  const combos = [[]];
+  for (const i of alts) { const next = []; for (const c of combos) for (const v of opts(i).sort((x, y) => y - x)) next.push([...c, v]); combos.splice(0, combos.length, ...next); }
+  for (const c of combos) {
+    const vals = [...base];
+    alts.forEach((i, k) => { vals[i] = c[k]; });
+    if (ok(vals.reduce((a, v) => a + v, 0))) return vals;
+  }
+  return null;
+}
+
 function bestWindow(pairs, lines, okSum, bonus = 0) {
   const list = pairs.filter((p) => !p.total);
   let best = null;
   for (let i = 0; i < list.length; i++) {
-    let sum = 0;
     for (let j = i; j < list.length && j - i < 16; j++) {
       if (j > i && list[j].line - list[j - 1].line > 8) break;
-      sum += list[j].val;
       const n = j - i + 1;
-      if (n < 2 || !okSum(sum, list[i].line, list[j].line)) continue;
-      const win = list.slice(i, j + 1);
+      if (n < 2) continue;
+      const slice = list.slice(i, j + 1);
+      const vals = pickVals(slice, (sum) => okSum(sum, list[i].line, list[j].line));
+      if (!vals) continue;
+      const win = slice.map((p, k) => ({ ...p, val: vals[k], alt: p.alt?.length ? [p.val, ...p.alt].filter((v) => v !== vals[k]) : undefined }));
+      const sum = vals.reduce((a, v) => a + v, 0);
       const names = new Set(win.map((p) => p.label.toLowerCase()));
       if (names.size < n) continue; // 同一个名称出现两次：多半不是一张权重表
       const head = lines.slice(Math.max(0, list[i].line - 8), list[i].line + 1).join(' ');
@@ -192,9 +217,11 @@ function bareRows(lines, pick) {
     const val = parseFloat(chosen.t);
     if (!(val > 0) || val > 100) return;
     // 权重前面的数字是名称的一部分（"Essay 1   20"）
-    const label = cleanLabel(`${m[1]} ${toks.slice(0, chosen.i).join(' ')}`);
-    if (!label) return;
-    out.push({ label, val, line: li, total: TOTAL_RE.test(label) });
+    const raw = `${m[1]} ${toks.slice(0, chosen.i).join(' ')}`;
+    const label = cleanLabel(raw);
+    if (!label || /^(or|either|and)$/i.test(label)) return;
+    const am = /(\d{1,3}(?:\.\d+)?)\s*%?\s*(?:or|\/)\s*$/i.exec(raw);
+    out.push({ label, val, alt: am ? [parseFloat(am[1])] : undefined, line: li, total: TOTAL_RE.test(label) });
   });
   return out;
 }
@@ -234,7 +261,7 @@ export function parseWeights(text) {
   const total = good.kind === 'points' ? good.sum : 100;
   return {
     kind: good.kind, total, score: Math.round(good.score * 10) / 10,
-    cats: good.items.map((p) => ({ name: p.label, weight: good.kind === 'points' ? Math.round((p.val / good.sum) * 1000) / 10 : p.val }))
+    cats: good.items.map((p) => ({ name: p.label, weight: good.kind === 'points' ? Math.round((p.val / good.sum) * 1000) / 10 : p.val, ...(p.alt?.length && good.kind !== 'points' ? { alt: p.alt } : {}) }))
   };
 }
 
@@ -263,9 +290,15 @@ const stem = (w) => w.toLowerCase().replace(/(zes|es|s)$/, '');
 // 数字也算（"Essay 2 final draft" 要归到 "Essay 2"，不是 "Essay 1"）
 const words = (name) => (String(name || '').toLowerCase().match(/[a-z\u4e00-\u9fff]+|\d+/g) || []).filter((w) => /^\d+$/.test(w) || (w.length > 2 && !/^(the|and|for|with|your)$/.test(w))).map((w) => (/^\d+$/.test(w) ? `#${Number(w)}` : stem(w)));
 
-/** 返回 { [itemId]: 类别下标 }；猜不出来的不放进去 */
-export function matchItems(cats, items) {
+/**
+ * 返回 { [itemId]: 类别下标 }；猜不出来的不放进去
+ * hints: { [itemId]: 'assignment' | 'quiz' }——这一项在 Brightspace 里是作业箱还是测验（名字看不出来时用）
+ * 名字里什么线索都没有的（"Page Layout"、"CSS"）：成绩册里绝大多数是作业，归到唯一的"作业"类
+ */
+export function matchItems(cats, items, hints = {}) {
   const info = cats.map((c) => ({ keys: keysOf(c.name), words: new Set(words(c.name)) }));
+  const only = (key) => { const idx = info.map((c, i) => (c.keys.has(key) ? i : -1)).filter((i) => i >= 0); return idx.length === 1 ? idx[0] : -1; };
+  const hw = only('homework') >= 0 ? only('homework') : only('lab') >= 0 ? only('lab') : only('project');
   const out = {};
   for (const it of items || []) {
     const ik = keysOf(it.name);
@@ -279,7 +312,13 @@ export function matchItems(cats, items) {
       for (const k of c.keys) if (!ik.has(k)) s -= 0.5;
       if (s > bestScore) { bestScore = s; best = i; }
     });
-    if (best >= 0 && bestScore >= 1) out[it.id] = best;
+    if (best >= 0 && bestScore >= 1) { out[it.id] = best; continue; }
+    // 名字对不上：按它在 Brightspace 里的类型，再不行就当作业
+    const hint = hints[it.id];
+    const byHint = hint === 'quiz' ? only('quiz') : -1;
+    const isExam = ik.has('exam') || ik.has('midterm') || ik.has('final');
+    if (byHint >= 0) out[it.id] = byHint;
+    else if (hw >= 0 && !isExam && !/extra\s*credit|bonus|survey|加分/i.test(it.name) && (hint === 'assignment' || ik.size === 0)) out[it.id] = hw;
   }
   return out;
 }
@@ -292,9 +331,10 @@ const r1 = (x) => Math.round(x * 10) / 10;
  * 返回 { pct, coverage, totalWeight, earned, cats: [{ name, weight, pct, n }], unassigned }
  *   pct = 已出分部分的加权成绩；coverage = 已出分的类别占总成绩多少
  */
-export function weightedGrade(cats, items, assign = {}) {
-  const guess = matchItems(cats, items);
+export function weightedGrade(cats, items, assign = {}, hints = {}) {
+  const guess = matchItems(cats, items, hints);
   const acc = cats.map(() => ({ num: 0, den: 0, n: 0 }));
+  const used = {};      // 每一项最后算在哪一类（界面上显示 / 修改用）
   let unassigned = 0;
   for (const it of items || []) {
     if (it.num == null || !it.den) continue;
@@ -303,6 +343,7 @@ export function weightedGrade(cats, items, assign = {}) {
     acc[idx].num += it.num;
     acc[idx].den += it.den;
     acc[idx].n++;
+    used[it.id] = idx;
   }
   let earned = 0, coverage = 0, totalWeight = 0;
   const outCats = cats.map((c, i) => {
@@ -310,9 +351,9 @@ export function weightedGrade(cats, items, assign = {}) {
     totalWeight += w;
     const p = acc[i].den ? acc[i].num / acc[i].den : null;
     if (p != null) { earned += w * p; coverage += w; }
-    return { name: c.name, weight: w, pct: p == null ? null : r1(p * 100), n: acc[i].n };
+    return { name: c.name, weight: w, alt: c.alt, pct: p == null ? null : r1(p * 100), n: acc[i].n };
   });
-  return { pct: coverage ? r1((earned / coverage) * 100) : null, coverage: r1(coverage), totalWeight: r1(totalWeight), earned, cats: outCats, unassigned };
+  return { used, pct: coverage ? r1((earned / coverage) * 100) : null, coverage: r1(coverage), totalWeight: r1(totalWeight), earned, cats: outCats, unassigned };
 }
 
 /** 要让总成绩达到 target（百分数），还没出分的部分平均要拿到多少（百分数）；没有剩余部分时返回 null */

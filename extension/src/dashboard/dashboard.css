@@ -681,3 +681,7 @@ body.locked .theme-btn { margin-left: auto; }
   .wp-bar, .wp-n { display: none; }
 }
 .wp-src { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.cat-pick { min-height: 30px; max-width: 190px; padding: 0 26px 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--sunken); color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; text-overflow: ellipsis; }
+.cat-pick:hover, .cat-pick:focus { border-color: var(--accent); outline: none; }
+.cat-pick.none { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+@media (max-width: 600px) { .grade-row { flex-wrap: wrap; } .cat-pick { max-width: 130px; } }
