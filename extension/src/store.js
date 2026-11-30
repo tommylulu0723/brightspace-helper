@@ -35,6 +35,7 @@ export function createStore() {
       syllabusSources: (courseId) => chrome.runtime.sendMessage({ type: 'syllabusSources', courseId }),
       fetchFile: (url) => chrome.runtime.sendMessage({ type: 'fetchFile', url }),
       fetchExternal: (url) => chrome.runtime.sendMessage({ type: 'fetchExternal', url }),
+      renderText: (url) => chrome.runtime.sendMessage({ type: 'renderText', url }),
       // 必须在你点按钮的时候调用（Chrome 的规定）
       allowSite: (origin) => chrome.permissions.request({ origins: [origin] }).catch(() => false)
     };
@@ -76,6 +77,7 @@ export function createStore() {
     applyUpdate: async () => location.reload(),
     syllabusSources: async (courseId) => ({ ok: true, html: demoSyllabus(courseId), attachment: null, modules: [] }),
     fetchExternal: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
+    renderText: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
     allowSite: async () => true,
     fetchFile: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
     detail: async (item) => {

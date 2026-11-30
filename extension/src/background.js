@@ -154,6 +154,45 @@ async function fetchBinary(url) {
   return { b64: out.b64, contentType: out.contentType, name: dispositionName(out.disp), size: out.size };
 }
 
+// 有的 syllabus 不是文件，是嵌在 Brightspace 页面里的工具（NYU SPS 的 Simple Syllabus），内容靠脚本加载，
+// 直接下载读不到。这里在后台开一个不切换过去的标签页，等内容出来后把页面上的文字读回来，然后关掉。
+async function renderText(url, ms = 25000) {
+  let tab;
+  try { tab = await chrome.tabs.create({ url, active: false }); } catch { const w = await chrome.windows.create({ url, focused: false, state: 'minimized' }); tab = w.tabs[0]; }
+  try {
+    const end = Date.now() + ms;
+    let last = -1, stable = 0, best = [];
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 1200));
+      let t;
+      try { t = await chrome.tabs.get(tab.id); } catch { break; }
+      if (t.url && LOGIN_URL_RE.test(t.url)) throw new AuthRequiredError();
+      if (t.status !== 'complete') continue;
+      let frames = [];
+      try {
+        // allFrames：嵌进来的那一层（比如 simplesyllabus.com）也读；没有权限的站点会被 Chrome 自动跳过
+        frames = await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          func: () => {
+            // 表格一行拼成一行，这样"Essay 1   20%"在同一行里
+            const rows = [...document.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => c.innerText.replace(/\s+/g, ' ').trim()).join('   '));
+            return { url: location.href, text: `${document.body ? document.body.innerText : ''}\n\n${rows.join('\n')}`.slice(0, 400000) };
+          }
+        });
+      } catch { continue; }
+      best = frames.map((f) => f.result).filter((r) => r && r.text);
+      const len = best.reduce((a, r) => a + r.text.length, 0);
+      // 连续两次读到的长度一样，说明内容加载完了
+      // 内容很少的页面多等几轮（可能还在加载），但不干等到超时
+      if (len === last) { if (++stable >= (len > 400 ? 2 : 5)) break; } else stable = 0;
+      last = len;
+    }
+    return { ok: true, frames: best.sort((a, b) => b.text.length - a.text.length).slice(0, 4) };
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
 // 读 syllabus 链接指向的外部网页 / 文件（老师把 syllabus 放在系里的网站、Google Docs 上）。只读，只走 https。
 async function fetchExternal(raw) {
   let u;
@@ -873,11 +912,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (ov?.HasAttachment) { try { attachment = await fetchBinary(client.overviewAttachmentUrl(msg.courseId)); } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; } }
           // 名字像 syllabus 的章节：老师有时只在章节说明里贴一个链接（syllabus 在别的网站上）
           const modules = [];
+          const topics = [];
           try {
             const toc = await client.contentToc(msg.courseId);
             const hits = [];
-            const walk = (list, depth) => { for (const m of list || []) { if (!m.IsHidden && /syllab|course\s*(info|outline|overview|polic)|grading|大纲/i.test(m.Title || '')) hits.push(m); if (depth < 2) walk(m.Modules, depth + 1); } };
-            walk(toc?.Modules, 0);
+            const SYL = /syllab|course\s*(info|outline|overview|polic)|grading|大纲/i;
+            const walk = (list, depth, inSyl) => {
+              for (const m of list || []) {
+                if (m.IsHidden) continue;
+                const hit = SYL.test(m.Title || '');
+                if (hit) hits.push(m);
+                // 名字像 syllabus 的课件，不管是什么类型（文件、链接、嵌在页面里的 Simple Syllabus 之类的工具）
+                for (const t of m.Topics || []) {
+                  if (t.IsHidden || !/syllab|大纲/i.test(t.Title || '')) continue;
+                  const tid = t.TopicId ?? t.Id;
+                  topics.push({ id: String(tid), title: t.Title || '', view: `${BASE_URL}/d2l/le/content/${msg.courseId}/viewContent/${tid}/View` });
+                }
+                if (depth < 3) walk(m.Modules, depth + 1, inSyl || hit);
+              }
+            };
+            walk(toc?.Modules, 0, false);
             for (const m of hits.slice(0, 3)) {
               let d = m.Description;
               if (!d) { try { d = (await client.contentModule(msg.courseId, m.ModuleId ?? m.Id))?.Description; } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; } }
@@ -885,13 +939,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               if (html) modules.push({ title: m.Title || '', html });
             }
           } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; }
-          return { html: ov?.Description?.Html || ov?.Description?.Text || '', attachment, modules };
+          return { html: ov?.Description?.Html || ov?.Description?.Text || '', attachment, modules, topics: topics.slice(0, 5) };
         });
         sendResponse({ ok: true, ...out });
       } catch (e) {
         sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) });
       }
     })();
+    return true;
+  }
+  if (msg && msg.type === 'renderText' && typeof msg.url === 'string' && msg.url.startsWith(`${BASE_URL}/d2l/`)) {
+    renderText(msg.url).then(sendResponse).catch((e) => sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) }));
     return true;
   }
   if (msg && msg.type === 'fetchExternal' && typeof msg.url === 'string') {

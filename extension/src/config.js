@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.10.1',
+    d: '2026-11-30',
+    items: [
+      '能读嵌在 Brightspace 页面里的 syllabus 了（比如 SPS 的 Simple Syllabus）：会在后台打开页面、读完自动关掉',
+      'syllabus 上写了学分的课，算 GPA 时自动用这个学分'
+    ],
+    en: [
+      'Reads syllabi embedded in a Brightspace page (such as Simple Syllabus): the page is opened in the background, read, then closed',
+      'When the syllabus states the credits, the GPA estimate uses them automatically'
+    ]
+  },
+  {
     v: '1.10.0',
     d: '2026-11-30',
     items: [

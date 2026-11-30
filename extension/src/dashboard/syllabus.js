@@ -5,7 +5,7 @@ import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor,
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 5;
+const PARSER_V = 6;
 const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
@@ -158,9 +158,16 @@ export async function readSyllabus(store, courseId, materials) {
   const tryText = (text, src, rank) => {
     const w = text ? parseWeights(text) : null;
     if (w && (!best || w.score + rank > best.rank)) best = { rank: w.score + rank, status: 'found', file: src, cats: w.cats, kind: w.kind, at, v: PARSER_V };
+    // syllabus 上常写着学分（"Credits 4.0"）：算 GPA 时用
+    const cm = text ? /\bcredits?\s*[:：]?\s*(\d(?:\.\d)?)\b|\b(\d(?:\.\d)?)\s*(?:credits|credit hours|points of credit)\b/i.exec(text) : null;
+    const cr = cm ? Number(cm[1] ?? cm[2]) : null;
+    if (cr != null && cr <= 8 && credits == null) credits = cr;
   };
+  let credits = null;
+  const done = (res) => (credits != null ? { ...res, credits } : res);
   // 外部链接：系里的网站、Google Docs…… 读网页（或链接指向的 PDF / Word）；没读到就再跟一层"grading / policies"之类的链接
   let needPerm = null;
+  let srcTopics = [];
   const seen = new Set();
   const external = async (url, title, rank, depth = 0) => {
     if (seen.has(url) || seen.size >= 8) return;
@@ -185,6 +192,7 @@ export async function readSyllabus(store, courseId, materials) {
   try {
     const src = await store.syllabusSources(courseId);
     if (src && !src.ok && src.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at };
+    srcTopics = src?.topics || [];
     if (src?.ok) {
       if (src.attachment) {
         const s = { name: src.attachment.name || 'Syllabus', where: 'overview' };
@@ -208,13 +216,25 @@ export async function readSyllabus(store, courseId, materials) {
       if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
       tryText(await fileText(r.file).catch(() => ''), s, c.strong ? 3 : 0);
     }
-    if (best) { delete best.rank; return best; }
+    // 还没读到权重：名字像 syllabus 的课件可能是嵌在页面里的工具（Simple Syllabus）或者靠脚本加载的网页，
+    // 在后台把页面打开、等内容出来再读（比较慢，所以放在最后）
+    if (!best) {
+      for (const t of (srcTopics || []).slice(0, 3)) {
+        const s = { name: t.title, open: t.view, where: 'content' };
+        file ||= s;
+        const r = await store.renderText(t.view);
+        if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
+        for (const f of r.frames || []) tryText(f.text, s, 3);
+        if (best) break;
+      }
+    }
+    if (best) { delete best.rank; return done(best); }
   } catch (e) {
-    if (best) { delete best.rank; return best; }
-    return { status: 'error', code: 'ERROR', error: e?.message || String(e), file, at, v: PARSER_V };
+    if (best) { delete best.rank; return done(best); }
+    return done({ status: 'error', code: 'ERROR', error: e?.message || String(e), file, at, v: PARSER_V });
   }
-  if (needPerm) return { status: 'needperm', file, perm: needPerm, at, v: PARSER_V };
-  return file ? { status: 'unreadable', file, at, v: PARSER_V } : { status: 'notfound', at, v: PARSER_V };
+  if (needPerm) return done({ status: 'needperm', file, perm: needPerm, at, v: PARSER_V });
+  return done(file ? { status: 'unreadable', file, at, v: PARSER_V } : { status: 'notfound', at, v: PARSER_V });
 }
 
 let autoRunning = false;
@@ -235,6 +255,7 @@ export async function autoReadSyllabi(store, state, { force = null } = {}) {
       if (res.code === 'AUTH_REQUIRED') { if (force) toast('需要先登录 Brightspace 才能读取 syllabus'); break; }
       // 这次没读到（比如临时出错）但以前用同一版逻辑读到过：留着以前的
       if (res.status !== 'found' && cur?.status === 'found' && cur.v === PARSER_V && !force) { res.cats = cur.cats; res.kind = cur.kind; res.file = cur.file; res.status = 'found'; }
+      if (res.credits == null && cur?.credits != null) res.credits = cur.credits;
       const fresh = (await store.get(['syllabus'])).syllabus || {};
       await store.set({ syllabus: { ...fresh, [c.id]: res } });
     }

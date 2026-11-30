@@ -858,7 +858,7 @@ function gpaPanel(ctx) {
   const rows = list.map((c) => {
     const fin = g[c.id]?.final;
     const pct = fin?.pct ?? courseWeighted(state, c.id, state.syllabus).result?.pct ?? averagePct(g[c.id]?.items);
-    return { id: c.id, pct: pct ?? null, displayed: fin?.displayed, credits: cfg.credits?.[c.id] ?? 4 };
+    return { id: c.id, pct: pct ?? null, displayed: fin?.displayed, credits: cfg.credits?.[c.id] ?? state.syllabus?.[c.id]?.credits ?? 4 };
   });
   const r = computeGpa(rows, cfg.prior);
   if (!r.rows.some((x) => x.letter)) return null;
