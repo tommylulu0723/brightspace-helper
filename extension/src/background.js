@@ -156,11 +156,12 @@ async function fetchBinary(url) {
 
 // 有的 syllabus 不是文件，是嵌在 Brightspace 页面里的工具（NYU SPS 的 Simple Syllabus），内容靠脚本加载，
 // 直接下载读不到。这里在后台开一个不切换过去的标签页，等内容出来后把页面上的文字读回来，然后关掉。
-async function renderText(url, ms = 25000) {
+async function renderText(url, ms = 40000) {
   let tab;
   try { tab = await chrome.tabs.create({ url, active: false }); } catch { const w = await chrome.windows.create({ url, focused: false, state: 'minimized' }); tab = w.tabs[0]; }
   try {
     const end = Date.now() + ms;
+    const started = Date.now();
     let last = -1, stable = 0, best = [];
     while (Date.now() < end) {
       await new Promise((r) => setTimeout(r, 1200));
@@ -176,18 +177,21 @@ async function renderText(url, ms = 25000) {
           func: () => {
             // 表格一行拼成一行，这样"Essay 1   20%"在同一行里
             const rows = [...document.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => c.innerText.replace(/\s+/g, ' ').trim()).join('   '));
-            return { url: location.href, text: `${document.body ? document.body.innerText : ''}\n\n${rows.join('\n')}`.slice(0, 400000) };
+            return { url: location.href, top: window === window.top, iframes: document.querySelectorAll('iframe').length, text: `${document.body ? document.body.innerText : ''}\n\n${rows.join('\n')}`.slice(0, 400000) };
           }
         });
       } catch { continue; }
       best = frames.map((f) => f.result).filter((r) => r && r.text);
       const len = best.reduce((a, r) => a + r.text.length, 0);
       // 连续两次读到的长度一样，说明内容加载完了
-      // 内容很少的页面多等几轮（可能还在加载），但不干等到超时
-      if (len === last) { if (++stable >= (len > 400 ? 2 : 5)) break; } else stable = 0;
+      // 嵌进来的工具（Simple Syllabus）要先跳转登录几次才出内容，比 Brightspace 自己的页面慢得多：
+      // 页面里有 iframe、但里面那层还没读到像样的内容时，接着等；否则连续几次长度不变就算加载完了
+      const inner = best.filter((r) => !r.top && r.text.length > 300).length;
+      const waitingInner = best.some((r) => r.iframes > 0) && !inner && Date.now() - started < 30000;
+      if (len === last && !waitingInner && Date.now() - started > 6000) { if (++stable >= 3) break; } else if (len !== last) stable = 0;
       last = len;
     }
-    return { ok: true, frames: best.sort((a, b) => b.text.length - a.text.length).slice(0, 4) };
+    return { ok: true, frames: best.sort((a, b) => b.text.length - a.text.length).slice(0, 5), waited: Date.now() - started };
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
   }

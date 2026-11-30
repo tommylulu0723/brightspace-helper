@@ -353,6 +353,7 @@ const D = [
   ['以前的 GPA', 'Earlier GPA'], ['已修学分', 'Credits earned'], ['收起每门课的明细', 'Hide per-course details'], ['看每门课的明细、改学分', 'Per-course details and credits'],
   ['课程名', 'Course'], ['目前成绩', 'Current'], ['等级', 'Letter'], ['绩点', 'Points'], ['学分', 'Credits'], ['学分：{}', 'Credits for {}'],
   ['只是估算：学期没结束时按目前的成绩算；统一按 {}… 换算，各门课的实际分数线和老师最后的调分可能不同。学分默认 4，不算 GPA 的课把学分改成 0。正式 GPA 以 Albert 为准。', 'An estimate only: mid-term it uses your grades so far, converted with one common scale ({}…). Each course\'s real cutoffs and any final curve may differ. Credits default to 4; set a course to 0 to leave it out. Your official GPA is on Albert.'],
+  ['复制读取记录', 'Copy read log'], ['读得不对时，把这份记录发给开发者', 'If it was read wrong, send this log to the developer'], ['读取记录已复制，粘贴发给开发者就行', 'Read log copied — paste it to the developer'], ['复制失败', 'Copy failed'],
   ['加权成绩', 'Weighted grade'], ['待确认', 'Unconfirmed'], ['来源：', 'Source: '], ['课程概览', 'course overview'], ['（课程概览）', ' (course overview)'],
   ['确认 / 修改权重', 'Confirm / edit weights'], ['修改权重', 'Edit weights'], ['手动填写权重', 'Enter weights manually'], ['重新读取 syllabus', 'Re-read syllabus'],
   ['正在重新读取 syllabus…', 'Re-reading the syllabus…'], ['需要先登录 Brightspace 才能读取 syllabus', 'Log in to Brightspace first to read the syllabus'],

@@ -5,7 +5,7 @@ import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor,
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 6;
+const PARSER_V = 7;
 const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
@@ -155,8 +155,14 @@ export async function readSyllabus(store, courseId, materials) {
   let file = null;       // 第一个像 syllabus 的东西，读不出权重时也告诉用户在哪
   // 所有像 syllabus 的地方都读一遍，挑最像"成绩构成"的那份（不是读到第一份就停）
   let best = null;
+  // 读取记录：读不出来时可以复制给开发者看（哪一步、读到多少字、带百分号的是哪些行）
+  const log = [];
+  const note = (m) => { if (log.length < 60) log.push(String(m).slice(0, 300)); };
+  const where = (u) => { try { const x = new URL(u); return x.host + x.pathname.slice(0, 60); } catch { return String(u).slice(0, 60); } };
   const tryText = (text, src, rank) => {
     const w = text ? parseWeights(text) : null;
+    note(`  文字 ${text ? text.length : 0} 字 → ${w ? `读到 ${w.cats.map((c) => `${c.name} ${c.weight}`).join(' | ')}（${w.kind} ${w.score}）` : '没读出权重'}`);
+    if (text && !w) for (const l of text.split('\n').filter((x) => /\d\s*%|percent|points|\bpts\b|grading|assessment|weight/i.test(x)).slice(0, 14)) note(`    > ${l.trim().slice(0, 140)}`);
     if (w && (!best || w.score + rank > best.rank)) best = { rank: w.score + rank, status: 'found', file: src, cats: w.cats, kind: w.kind, at, v: PARSER_V };
     // syllabus 上常写着学分（"Credits 4.0"）：算 GPA 时用
     const cm = text ? /\bcredits?\s*[:：]?\s*(\d(?:\.\d)?)\b|\b(\d(?:\.\d)?)\s*(?:credits|credit hours|points of credit)\b/i.exec(text) : null;
@@ -164,7 +170,7 @@ export async function readSyllabus(store, courseId, materials) {
     if (cr != null && cr <= 8 && credits == null) credits = cr;
   };
   let credits = null;
-  const done = (res) => (credits != null ? { ...res, credits } : res);
+  const done = (res) => ({ ...res, ...(credits != null ? { credits } : {}), log });
   // 外部链接：系里的网站、Google Docs…… 读网页（或链接指向的 PDF / Word）；没读到就再跟一层"grading / policies"之类的链接
   let needPerm = null;
   let srcTopics = [];
@@ -177,6 +183,7 @@ export async function readSyllabus(store, courseId, materials) {
     const s = { name: title && title !== url ? title : host, open: url, where: 'link' };
     file ||= s;
     const r = await store.fetchExternal(url);
+    note(`外部链接 ${where(url)}：${r?.ok ? `${r.file.contentType} ${r.file.size} 字节` : r?.code === 'NEED_PERMISSION' ? '需要授权' : r?.error || '失败'}`);
     if (!r?.ok) { if (r?.code === 'NEED_PERMISSION') needPerm ||= { origin: r.origin, host: r.host }; return; }
     const before = best;
     tryText(await fileText(r.file).catch(() => ''), s, rank);
@@ -193,6 +200,8 @@ export async function readSyllabus(store, courseId, materials) {
     const src = await store.syllabusSources(courseId);
     if (src && !src.ok && src.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at };
     srcTopics = src?.topics || [];
+    note(`概览 ${src?.ok ? `文字 ${(src.html || '').length} 字，附件 ${src.attachment ? src.attachment.name || '有' : '无'}，像 syllabus 的章节 ${(src.modules || []).map((m) => m.title).join(' / ') || '无'}，课件 ${srcTopics.map((t) => t.title).join(' / ') || '无'}` : `失败 ${src?.error || ''}`}`);
+    note(`课件库候选 ${syllabusCandidates(materials).map((c) => `${c.title}[${c.kind}.${c.ext || '-'}]`).join(' / ') || '无'}`);
     if (src?.ok) {
       if (src.attachment) {
         const s = { name: src.attachment.name || 'Syllabus', where: 'overview' };
@@ -213,6 +222,7 @@ export async function readSyllabus(store, courseId, materials) {
       if (c.strong) file ||= s;
       if (!c.readable || !c.download) continue;
       const r = await store.fetchFile(c.download);
+      note(`文件 ${c.title}：${r?.ok ? `${r.file.contentType} ${r.file.size} 字节` : r?.error || '失败'}`);
       if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
       tryText(await fileText(r.file).catch(() => ''), s, c.strong ? 3 : 0);
     }
@@ -223,6 +233,7 @@ export async function readSyllabus(store, courseId, materials) {
         const s = { name: t.title, open: t.view, where: 'content' };
         file ||= s;
         const r = await store.renderText(t.view);
+        note(`打开页面 ${t.title}：${r?.ok ? `等了 ${Math.round((r.waited || 0) / 1000)} 秒，${(r.frames || []).length} 层 → ${(r.frames || []).map((f) => `${where(f.url)}(${f.text.length}字${f.iframes ? `,${f.iframes}个iframe` : ''})`).join('；')}` : r?.error || r?.code || '失败'}`);
         if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
         for (const f of r.frames || []) tryText(f.text, s, 3);
         if (best) break;
@@ -231,6 +242,7 @@ export async function readSyllabus(store, courseId, materials) {
     if (best) { delete best.rank; return done(best); }
   } catch (e) {
     if (best) { delete best.rank; return done(best); }
+    note(`出错 ${e?.message || e}`);
     return done({ status: 'error', code: 'ERROR', error: e?.message || String(e), file, at, v: PARSER_V });
   }
   if (needPerm) return done({ status: 'needperm', file, perm: needPerm, at, v: PARSER_V });
@@ -347,7 +359,11 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
     : null;
   const tools = h('div', { class: 'wp-tools' },
     h('button', { type: 'button', class: `btn small${pending ? ' primary' : ''}`, onClick: edit }, pending ? '确认 / 修改权重' : w.cats ? '修改权重' : '手动填写权重'),
-    h('button', { type: 'button', class: 'btn small ghost', onClick: reread }, icon(I.refresh, 14), '重新读取 syllabus'));
+    h('button', { type: 'button', class: 'btn small ghost', onClick: reread }, icon(I.refresh, 14), '重新读取 syllabus'),
+    syl?.log?.length ? h('button', { type: 'button', class: 'btn small ghost', title: '读得不对时，把这份记录发给开发者', onClick: async () => {
+      const text = [`课程助手 syllabus 读取记录 · ${state.data?.courses?.find((c) => c.id === courseId)?.name || courseId} · ${syl.status} · v${syl.v}`, ...syl.log].join('\n');
+      try { await navigator.clipboard.writeText(text); toast('读取记录已复制，粘贴发给开发者就行'); } catch { toast('复制失败'); }
+    } }, '复制读取记录') : null);
 
   if (!w.result) {
     const allow = syl?.status === 'needperm' && syl.perm ? h('button', { type: 'button', class: 'btn small primary', onClick: async (e) => {
