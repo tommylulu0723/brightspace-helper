@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.10.0',
+    d: '2026-11-30',
+    items: [
+      '成绩页新增预估 GPA：按每门课目前的成绩换算成字母等级和绩点，按学分加权',
+      '填上以前的 GPA 和已修学分，可以算累计 GPA；每门课的学分可以改（默认 4，不算 GPA 的课填 0）',
+      'syllabus 读取更准：能读链接里的网页，能读"20% or 25%"这种写法，成绩可以直接在列表里改归类'
+    ],
+    en: [
+      'New estimated GPA on the Grades page: each course\'s current grade is converted to a letter and grade points, weighted by credits',
+      'Enter your earlier GPA and credits for a cumulative GPA; credits per course are editable (default 4; use 0 to leave a course out)',
+      'Better syllabus reading: linked web pages, "20% or 25%" weights, and a dropdown on each grade to change its category'
+    ]
+  },
+  {
     v: '1.9.3',
     d: '2026-11-30',
     items: [

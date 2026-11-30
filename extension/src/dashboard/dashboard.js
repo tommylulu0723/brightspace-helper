@@ -20,6 +20,7 @@ import { renderGate, resetGate } from './gate.js';
 import { openFeedback, buildDiagnostics } from './feedback.js';
 import { startTour } from './tour.js';
 import { openDetail } from './detail.js';
+import { computeGpa, SCALE } from '../lib/gpa.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
 import { loadLang, loadTheme, applyTheme, THEMES } from '../lang.js';
@@ -46,8 +47,8 @@ function loadUi() {
   return d;
 }
 function saveUi() {
-  const { view, course, type, hideDone, lectureOnly, feed, planOpen } = ui;
-  try { localStorage.setItem('ui', JSON.stringify({ view, course, type, hideDone, lectureOnly, feed, planOpen })); } catch { /* ignore */ }
+  const { view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen } = ui;
+  try { localStorage.setItem('ui', JSON.stringify({ view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen })); } catch { /* ignore */ }
 }
 
 
@@ -824,6 +825,7 @@ function renderGrades(ctx) {
     for (const c of ctx.courses) for (const it of g[c.id]?.items || []) recent.push({ ...it, courseId: c.id });
     recent.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
     fill(box,
+      gpaPanel(ctx),
       h('div', { class: 'course-cards' }, ...ctx.courses.filter((c) => !c.mine).map(courseCard)),
       h('section', {},
         h('div', { class: 'group-head' }, h('h2', {}, '最近出分'), h('span', { class: 'n' }, `${Math.min(recent.length, 15)} 项`)),
@@ -846,6 +848,54 @@ function renderGrades(ctx) {
     cg?.items?.length
       ? h('div', { class: 'card-list' }, ...cg.items.map((it) => gradeRow({ ...it, courseId: ui.course }, colors, names, false, cg.final ? null : categoryPicker({ state, store, courseId: ui.course, syllabus: state.syllabus, item: it }))))
       : h('div', { class: 'empty' }, h('strong', {}, '这门课还没有出分'), h('span', {}, '老师发布成绩后，下一次同步就会出现在这里，并提醒你。')));
+}
+
+// 预估 GPA：每门课现在的成绩（老师公布的 > 加权 > 没算权重的得分率）→ 字母 → 绩点，按学分加权
+function gpaPanel(ctx) {
+  const g = state.data?.grades || {};
+  const cfg = state.settings?.gpa || {};
+  const list = ctx.courses.filter((c) => !c.mine);
+  const rows = list.map((c) => {
+    const fin = g[c.id]?.final;
+    const pct = fin?.pct ?? courseWeighted(state, c.id, state.syllabus).result?.pct ?? averagePct(g[c.id]?.items);
+    return { id: c.id, pct: pct ?? null, displayed: fin?.displayed, credits: cfg.credits?.[c.id] ?? 4 };
+  });
+  const r = computeGpa(rows, cfg.prior);
+  if (!r.rows.some((x) => x.letter)) return null;
+  const save = async (patch) => {
+    const { settings = {} } = await store.get(['settings']);
+    const cur = settings.gpa || {};
+    await store.setSettings({ gpa: { ...cur, ...patch, credits: { ...(cur.credits || {}), ...(patch.credits || {}) } } });
+  };
+  const num = (value, attrs, onSave) => {
+    const el = h('input', { type: 'number', value: value == null ? '' : String(value), ...attrs });
+    el.addEventListener('change', () => onSave(el.value === '' ? null : Number(el.value)));
+    return el;
+  };
+  const fmt = (v) => (v == null ? '—' : v.toFixed(2));
+  const open = ui.gpaOpen !== false;
+  return h('section', { class: 'gpa-panel' },
+    h('div', { class: 'gpa-head' },
+      h('div', { class: 'gpa-main' },
+        h('h2', {}, r.hasPrior ? '预估累计 GPA' : '预估 GPA（本学期）'),
+        h('b', { class: 'grade-num' }, fmt(r.cumulative)),
+        h('span', { class: 'muted' }, r.hasPrior ? `本学期 ${fmt(r.term)} · ${r.termCredits} 学分；加上以前的共 ${r.totalCredits} 学分` : `按 ${r.termCredits} 学分算；填上以前的 GPA 和学分可以算累计`)),
+      h('div', { class: 'gpa-prior' },
+        h('label', {}, '以前的 GPA', num(cfg.prior?.gpa, { min: '0', max: '4', step: '0.001', placeholder: '3.50' }, (v) => save({ prior: { ...(cfg.prior || {}), gpa: v } }))),
+        h('label', {}, '已修学分', num(cfg.prior?.credits, { min: '0', max: '300', step: '1', placeholder: '32' }, (v) => save({ prior: { ...(cfg.prior || {}), credits: v } }))))),
+    h('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(open), onClick: () => { ui.gpaOpen = !open; saveUi(); render(); } }, open ? '收起每门课的明细' : '看每门课的明细、改学分'),
+    open ? h('div', { class: 'gpa-rows' },
+      h('div', { class: 'gpa-row gpa-th' }, h('span', { class: 'gpa-name' }, '课程名'), h('span', {}, '目前成绩'), h('span', {}, '等级'), h('span', {}, '绩点'), h('span', {}, '学分')),
+      ...list.map((c, i) => {
+        const x = r.rows[i];
+        return h('div', { class: `gpa-row${x.counted ? '' : ' off'}` },
+          h('span', { class: 'gpa-name', 'data-no-tr': '' }, c.name),
+          h('span', {}, rows[i].pct == null ? '—' : `${rows[i].pct}%`),
+          h('span', {}, h('b', {}, x.letter || '—')),
+          h('span', {}, x.points == null ? '—' : x.points.toFixed(2)),
+          num(x.credits, { min: '0', max: '12', step: '0.5', 'aria-label': `学分：${c.name}` }, (v) => save({ credits: { [c.id]: v == null || v < 0 ? 4 : v } })));
+      })) : null,
+    h('p', { class: 'muted small' }, `只是估算：学期没结束时按目前的成绩算；统一按 ${SCALE.slice(0, 5).map(([m, l]) => `${l} ≥ ${m}`).join('、')}… 换算，各门课的实际分数线和老师最后的调分可能不同。学分默认 4，不算 GPA 的课把学分改成 0。正式 GPA 以 Albert 为准。`));
 }
 
 function gradeRow(it, colors, names, showCourse, picker = null) {
