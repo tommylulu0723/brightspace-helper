@@ -5,7 +5,7 @@ import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor,
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 7;
+const PARSER_V = 8;
 const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
@@ -174,6 +174,7 @@ export async function readSyllabus(store, courseId, materials) {
   // 外部链接：系里的网站、Google Docs…… 读网页（或链接指向的 PDF / Word）；没读到就再跟一层"grading / policies"之类的链接
   let needPerm = null;
   let srcTopics = [];
+  const readIds = new Set();   // 已经当文件读过的课件
   const seen = new Set();
   const external = async (url, title, rank, depth = 0) => {
     if (seen.has(url) || seen.size >= 8) return;
@@ -222,6 +223,7 @@ export async function readSyllabus(store, courseId, materials) {
       if (c.strong) file ||= s;
       if (!c.readable || !c.download) continue;
       const r = await store.fetchFile(c.download);
+      if (r?.ok) readIds.add(String(c.id));
       note(`文件 ${c.title}：${r?.ok ? `${r.file.contentType} ${r.file.size} 字节` : r?.error || '失败'}`);
       if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
       tryText(await fileText(r.file).catch(() => ''), s, c.strong ? 3 : 0);
@@ -229,15 +231,27 @@ export async function readSyllabus(store, courseId, materials) {
     // 还没读到权重：名字像 syllabus 的课件可能是嵌在页面里的工具（Simple Syllabus）或者靠脚本加载的网页，
     // 在后台把页面打开、等内容出来再读（比较慢，所以放在最后）
     if (!best) {
-      for (const t of (srcTopics || []).slice(0, 3)) {
+      // 一个一个试：这个没有就换下一个。已经当文件读过、里面没有权重的（比如只是一页说明）不用再打开一遍；
+      // 嵌入的工具排在前面
+      const todo = (srcTopics || []).filter((t) => !readIds.has(t.id)).sort((a, b) => Number(!!b.launch) - Number(!!a.launch)).slice(0, 4);
+      note(`要打开的页面 ${todo.map((t) => `${t.title}${t.launch ? '[工具]' : ''}`).join(' / ') || '无'}`);
+      let toolFile = null;
+      for (const t of todo) {
         const s = { name: t.title, open: t.view, where: 'content' };
+        if (t.launch) toolFile ||= s;
         file ||= s;
-        const r = await store.renderText(t.view);
-        note(`打开页面 ${t.title}：${r?.ok ? `等了 ${Math.round((r.waited || 0) / 1000)} 秒，${(r.frames || []).length} 层 → ${(r.frames || []).map((f) => `${where(f.url)}(${f.text.length}字${f.iframes ? `,${f.iframes}个iframe` : ''})`).join('；')}` : r?.error || r?.code || '失败'}`);
-        if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
-        for (const f of r.frames || []) tryText(f.text, s, 3);
+        // 先打开 Brightspace 里的页面；里面那层没读到就直接打开工具自己的地址
+        for (const url of [t.view, t.launch].filter(Boolean)) {
+          const r = await store.renderText(url);
+          note(`打开页面 ${t.title}${url === t.launch ? '（直接打开工具）' : ''}：${r?.ok ? `等了 ${Math.round((r.waited || 0) / 1000)} 秒，${(r.frames || []).length} 层 → ${(r.frames || []).map((f) => `${where(f.url)}(${f.text.length}字${f.iframes ? `,${f.iframes}个iframe` : ''})`).join('；')}` : r?.error || r?.code || '失败'}`);
+          if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
+          for (const f of r.frames || []) tryText(f.text, s, 3);
+          if (best) break;
+        }
         if (best) break;
       }
+      // 没读出来时，"来源"指向真正的 syllabus（嵌入的那个），不是那页说明
+      if (!best && toolFile) file = toolFile;
     }
     if (best) { delete best.rank; return done(best); }
   } catch (e) {

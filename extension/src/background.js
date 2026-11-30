@@ -930,7 +930,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 for (const t of m.Topics || []) {
                   if (t.IsHidden || !/syllab|大纲/i.test(t.Title || '')) continue;
                   const tid = t.TopicId ?? t.Id;
-                  topics.push({ id: String(tid), title: t.Title || '', view: `${BASE_URL}/d2l/le/content/${msg.courseId}/viewContent/${tid}/View` });
+                  const type = String(t.TypeIdentifier || '').toLowerCase();
+                  const raw = String(t.Url || '');
+                  // launch：嵌入的工具（LTI）自己的启动地址，直接打开它比打开外面那层 Brightspace 页面更稳
+                  const launch = raw.startsWith('/d2l/') && !/\/content\/enforced\//i.test(raw) ? BASE_URL + raw : raw.startsWith(`${BASE_URL}/d2l/`) ? raw : null;
+                  topics.push({ id: String(tid), title: t.Title || '', isFile: type === 'file' || t.TopicType === 1, launch, view: `${BASE_URL}/d2l/le/content/${msg.courseId}/viewContent/${tid}/View` });
                 }
                 if (depth < 3) walk(m.Modules, depth + 1, inSyl || hit);
               }
