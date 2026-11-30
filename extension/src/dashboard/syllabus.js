@@ -5,7 +5,7 @@ import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor,
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 4;
+const PARSER_V = 5;
 const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------

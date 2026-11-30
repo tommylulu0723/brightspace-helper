@@ -72,6 +72,19 @@ test('真实例子：同一类给了两种权重（Midterm: 20% or 25%）；名�
   assert.deepEqual(matchItems([{ name: 'Homework' }, { name: 'Assignments' }, { name: 'Quizzes' }], [{ id: 'a', name: 'CSS' }, { id: 'b', name: 'Week 3 check' }], { b: 'quiz' }), { b: 2 });
 });
 
+test('真实例子（Web Design）：第一行 Participation 不能丢；or 的两项取能凑满 100 的组合', () => {
+  const body = 'Grading\n\nIn addition to the knowledge and experience attained from the course, each student will receive a grade based on the following rubric.\n\n';
+  for (const rows of ['Participation: 5%\nAssignments: 35%\nFinal project: 10%\nMidterm exam: 20% or 25%\nFinal exam: 25% or 30%\n\nExams\nMidterm exam: TBA\nFinal exam: TBA',
+    '• Participation: 5%\n• Assignments: 35%\n• Final project: 10%\n• Midterm exam: 20% or 25%\n• Final exam: 25% or 30%',
+    'Participation: 5% Assignments: 35% Final project: 10% Midterm exam: 20% or 25% Final exam: 25% or 30%']) {
+    const r = parseWeights(body + rows);
+    assert.deepEqual(r.cats.map((c) => c.name), ['Participation', 'Assignments', 'Final project', 'Midterm exam', 'Final exam']);
+    assert.deepEqual(r.cats.slice(0, 3).map((c) => c.weight), [5, 35, 10]);
+    assert.equal(r.cats.reduce((a, c) => a + c.weight, 0), 100);
+    assert.ok([20, 25].includes(r.cats[3].weight) && [25, 30].includes(r.cats[4].weight));
+  }
+});
+
 test('一行里写了好几项', () => {
   assert.equal(W('Grade breakdown: Problem Sets 30%, Quizzes 15%, Midterm 25%, and Final Exam 30%.'), 'Problem Sets=30 | Quizzes=15 | Midterm=25 | Final Exam=30');
   assert.equal(W('Grading: 40% homework; 20% midterm; 40% final exam'), 'homework=40 | midterm=20 | final exam=40');

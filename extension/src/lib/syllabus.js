@@ -189,7 +189,7 @@ function bestWindow(pairs, lines, okSum, bonus = 0) {
       const known = win.filter((p) => KNOWN_RE.test(p.label)).length;
       const frag = win.filter((p) => FRAGMENT_RE.test(p.label)).length;
       const heading = GRADING_RE.test(head);
-      const score = bonus + (heading ? 10 : 0) + known * 2 + n - frag * 3 - (RUBRIC_RE.test(head) ? 8 : 0) - (list[j].line - list[i].line) / 20;
+      const score = bonus + (heading ? 10 : 0) + known * 2 + n * 2 - frag * 3 - (RUBRIC_RE.test(head) ? 8 : 0) - (list[j].line - list[i].line) / 20;
       if (!best || score > best.score) best = { score, items: win, sum, known, heading, frag };
     }
   }
@@ -241,10 +241,12 @@ export function parseWeights(text) {
   for (const pick of ['first', 'last']) {
     const rows = bareRows(lines, pick);
     const totals = rows.filter((r) => r.total);
+    const rowLines = new Set(rows.map((r) => r.line));
     const ok = (s, first, last) => {
       if (Math.abs(s - 100) > 0.6) return false;
       const totalRow = totals.some((t) => t.line > last && t.line - last <= 4 && Math.abs(t.val - s) <= 0.6);
-      const header = TABLE_HEAD_RE.test(lines.slice(Math.max(0, first - 8), first).join(' '));
+      // 表头要在这张表的上面，而且不能是表里的另一行（不然会把第一行当成表头，少读一类）
+      const header = TABLE_HEAD_RE.test(lines.slice(Math.max(0, first - 8), first).filter((_, k) => !rowLines.has(Math.max(0, first - 8) + k)).join(' '));
       return totalRow || header;
     };
     const t = bestWindow(rows, lines, ok, 4);
@@ -256,7 +258,14 @@ export function parseWeights(text) {
   const pts = bestWindow(ptsPairs, lines, (s) => ptTotals.has(s) || [100, 200, 300, 400, 500, 1000].includes(s));
   if (pts && pts.known >= 2 && pts.items.length >= 3) cands.push({ kind: 'points', ...pts, score: pts.score - 2 });
   // 至少要有一个认识的类别名（exam / assignment / project …），或者上面有"Grading"之类的标题，而且不能大半是半句话
-  const good = cands.filter((c) => (c.known >= 1 || c.heading) && c.frag * 2 <= c.items.length).sort((x, y) => y.score - x.score)[0];
+  const usable = cands.filter((c) => (c.known >= 1 || c.heading) && c.frag * 2 <= c.items.length).sort((x, y) => y.score - x.score);
+  let good = usable[0];
+  // 另一种读法读到的类别完全包含这一种、还多出几类：用更全的那个（少读一类比多读更糟）
+  for (const c of usable) {
+    if (!good || c === good || c.items.length <= good.items.length) continue;
+    const names = new Set(c.items.map((p) => p.label.toLowerCase()));
+    if (good.items.every((p) => names.has(p.label.toLowerCase()))) good = c;
+  }
   if (!good) return null;
   const total = good.kind === 'points' ? good.sum : 100;
   return {
