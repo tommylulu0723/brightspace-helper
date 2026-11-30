@@ -239,7 +239,7 @@ function renderSide(ctx) {
       c.id === 'all' ? null : h('button', {
         type: 'button', class: 'course-x', 'aria-label': `移除课程：${c.name}`, title: '移除这门课',
         onClick: async () => {
-          if (!(await confirmDialog({ title: `移除「${c.name}」？`, body: '不再同步这门课的截止时间和课件。之后可以在 设置 → 课程管理 里加回来。', ok: '移除', danger: true }))) return;
+          if (!(await confirmDialog({ title: `移除「${c.name}」？`, body: c.mine ? '你自己添加的、不属于某门课的事项不再显示，也不再提醒（事项本身不会删除）。之后可以在 设置 → 课程管理 里加回来。' : '不再同步这门课的截止时间和课件。之后可以在 设置 → 课程管理 里加回来。', ok: '移除', danger: true }))) return;
           await setCourseSynced(appCtx(), { ...c, auto: c.auto !== false }, false);
           toast(`已移除 ${c.name}`);
         }
@@ -470,7 +470,13 @@ function customDialog(existing = null) {
 
 async function saveCustom(change) {
   const { settings = {} } = await store.get(['settings']);
-  await store.setSettings({ customItems: change(settings.customItems || []) });
+  const before = settings.customItems || [];
+  const next = change(before);
+  const patch = { customItems: next };
+  // "我的事项"被收起来了，又往里面加 / 改了一项：自动重新显示，不然加了也看不见
+  const touchedMine = next.some((x) => (x.courseId || MINE) === MINE && JSON.stringify(x) !== JSON.stringify(before.find((y) => y.id === x.id)));
+  if (touchedMine && (settings.hiddenCourseIds || []).includes(MINE)) patch.hiddenCourseIds = settings.hiddenCourseIds.filter((id) => id !== MINE);
+  await store.setSettings(patch);
 }
 
 // ---------------- 新手引导 ----------------
@@ -818,7 +824,7 @@ function renderGrades(ctx) {
     for (const c of ctx.courses) for (const it of g[c.id]?.items || []) recent.push({ ...it, courseId: c.id });
     recent.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
     fill(box,
-      h('div', { class: 'course-cards' }, ...ctx.courses.map(courseCard)),
+      h('div', { class: 'course-cards' }, ...ctx.courses.filter((c) => !c.mine).map(courseCard)),
       h('section', {},
         h('div', { class: 'group-head' }, h('h2', {}, '最近出分'), h('span', { class: 'n' }, `${Math.min(recent.length, 15)} 项`)),
         recent.length

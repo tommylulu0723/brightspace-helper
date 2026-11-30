@@ -1,5 +1,6 @@
 // 设置页：课程管理、通知、账号（登录 / 注册，可选）、诊断、更新日志。
 // 每一块只在它自己的数据变了才重画，避免正在输入的内容被清掉。
+import { MINE } from '../lib/custom.js';
 import { h, fill, add, icon, I, toast, confirmDialog, initials } from './ui.js';
 import { cloud, normalizeServer } from '../lib/cloud.js';
 import { DEFAULT_SERVER, VERSION_NOTES, REQUIRE_LOGIN } from '../config.js';
@@ -209,6 +210,12 @@ export async function setCourseSynced(ctx, course, on) {
   const { settings: s = {} } = await ctx.store.get(['settings']); // 读最新的，连着移除几门课也不会互相覆盖
   const hidden = new Set(s.hiddenCourseIds || []);
   const added = new Set(s.addedCourseIds || []);
+  // "我的事项"不是 Brightspace 的课：移除 = 收起来不显示（以前这里什么都没记，所以一移除又冒出来）
+  if (course.id === MINE) {
+    if (on) hidden.delete(MINE); else hidden.add(MINE);
+    await ctx.store.setSettings({ hiddenCourseIds: [...hidden] });
+    return;
+  }
   if (on) {
     hidden.delete(course.id);
     if (!course.auto) added.add(course.id);
@@ -233,6 +240,9 @@ function renderCourses(body, ctx) {
   const added = new Set(s.addedCourseIds || []);
   let all = d?.allCourses;
   if (!all) all = (d?.courses || []).map((c) => ({ ...c, auto: true, current: true }));
+  // 被收起来的"我的事项"也列出来，可以加回来
+  const mineCount = (s.customItems || []).filter((x) => !x.courseId || x.courseId === MINE || !all.some((c) => c.id === x.courseId)).length;
+  if (mineCount && !all.some((c) => c.id === MINE)) all = [...all, { id: MINE, name: '我的事项', code: '', auto: true, current: true, mine: true }];
   if (!all.length) { fill(body, h('p', { class: 'hint' }, '第一次同步后这里会列出你在 Brightspace 上的所有课程。')); return; }
   const colors = courseColorMap(d?.courses || []);
   const isOn = (c) => !hidden.has(c.id) && (c.auto || added.has(c.id));
@@ -254,9 +264,9 @@ function renderCourses(body, ctx) {
           h('button', {
             type: 'button', class: `btn small ${on ? '' : 'primary'}`,
             onClick: async () => {
-              if (on && !(await confirmDialog({ title: `移除「${c.name}」？`, body: '移除后不再同步这门课的截止时间和课件，侧边栏里也不显示。随时可以加回来。', ok: '移除', danger: true }))) return;
+              if (on && !(await confirmDialog({ title: `移除「${c.name}」？`, body: c.mine ? '移除后，你自己添加的、不属于某门课的事项不再显示，也不再提醒（事项本身不会删除）。随时可以加回来。' : '移除后不再同步这门课的截止时间和课件，侧边栏里也不显示。随时可以加回来。', ok: '移除', danger: true }))) return;
               await setCourseSynced(ctx, c, !on);
-              toast(on ? `已移除 ${c.name}` : `已添加 ${c.name}，正在同步…`);
+              toast(on ? `已移除 ${c.name}` : c.mine ? `已添加 ${c.name}` : `已添加 ${c.name}，正在同步…`);
             }
           }, on ? '移除' : '添加'));
       }))));
