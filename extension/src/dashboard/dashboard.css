@@ -710,3 +710,29 @@ body.locked .theme-btn { margin-left: auto; }
 @media (max-width: 600px) { .gpa-row { grid-template-columns: minmax(0, 1fr) 84px 46px 34px 56px; } .gpa-row > :nth-child(5) { display: none; } .gpa-row input { width: 60px; } }
 .brand-ver { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--sunken); color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 420px) { .brand-ver { display: none; } }
+
+/* 记录页 */
+.hist-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.hstat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-sm); min-width: 0; }
+.hstat b { font-size: 24px; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hstat span { font-size: 12.5px; color: var(--ink-2); }
+.hstat small { font-size: 11.5px; color: var(--muted); }
+.hstat.ok b { color: var(--ok); } .hstat.warn b { color: var(--warn); } .hstat.danger b { color: var(--danger); }
+.hist-habit { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 18px; box-shadow: var(--shadow-sm); }
+.hist-habit h2 { margin: 0 0 2px; font-size: 13.5px; color: var(--ink-2); }
+.hist-habit p { margin: 0 0 10px; }
+.hb-rows { display: grid; gap: 7px; }
+.hb-row { display: grid; grid-template-columns: 108px minmax(0, 1fr) 28px; gap: 10px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.hb-bar { height: 8px; border-radius: 99px; background: var(--border-soft); overflow: hidden; }
+.hb-bar > span { display: block; height: 100%; border-radius: 99px; min-width: 0; }
+.hb-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+#historyBox > section { margin-bottom: 20px; }
+.hist-month { font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px 4px; }
+.hist-months > div:first-child .hist-month { margin-top: 0; }
+.hist-months > .btn { margin-top: 10px; }
+.hist-row .hist-side { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.hist-row .body { min-width: 0; flex: 1; }
+@media (max-width: 720px) {
+  .hist-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hb-row { grid-template-columns: 92px minmax(0, 1fr) 24px; }
+}

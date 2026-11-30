@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.11.0',
+    d: '2026-11-30',
+    items: [
+      '新栏目"记录"：每份作业是什么时候交的、提前或迟交了多久',
+      '逾期未交的作业汇总在一起，还有按时率和提交习惯'
+    ],
+    en: [
+      'New "History" tab: when each assignment was submitted, and how early or late',
+      'Overdue items are listed together, with your on-time rate and submission habits'
+    ]
+  },
+  {
     v: '1.10.4',
     d: '2026-11-30',
     items: [

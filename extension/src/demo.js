@@ -49,6 +49,31 @@ export function demoData(now = new Date()) {
     mk('dropbox', '103', 9, 'Problem Set 3', 'assignment', at(now, 9, 23, 59), 'open'),
     mk('content', '104', 10, 'Peer Review Discussion', 'discussion', at(now, 12, 12, 0), 'unknown')
   ].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+  for (const it of items) if (it.status === 'submitted') it.submittedAt = new Date(Date.parse(it.due) - 3 * HOUR).toISOString();
+
+  // "记录"页的演示数据：之前几周交过的作业（真实情况是每次同步慢慢攒下来的）
+  const past = (courseId, n, title, type, daysAgo, leadHours, status = 'submitted') => {
+    const due = at(now, -daysAgo, 23, 59);
+    const e = mk(type === 'quiz' ? 'quiz' : 'dropbox', courseId, 900 + n, title, type, due, status);
+    e.submittedAt = leadHours == null ? null : new Date(Date.parse(due) - leadHours * HOUR).toISOString();
+    e.doneSeenAt = status === 'open' ? null : new Date(Date.parse(due) - (leadHours ?? 6) * HOUR).toISOString();
+    return e;
+  };
+  const history = [
+    past('101', 1, 'Lab 5: Flexbox Gallery', 'assignment', 4, 30),
+    past('103', 2, 'Reading Response 6', 'assignment', 7, 2),
+    past('104', 3, 'Essay 1 Final', 'assignment', 9, -5),
+    past('102', 4, 'Problem Set 4', 'assignment', 11, 80),
+    past('101', 5, 'Lab 4: CSS Grid', 'assignment', 12, 9),
+    past('103', 6, 'Quiz 3 · Supply & Demand', 'quiz', 15, null, 'completed'),
+    past('104', 7, 'Annotated Bibliography', 'assignment', 18, 52),
+    past('102', 8, 'Problem Set 3', 'assignment', 21, 1.2),
+    past('103', 9, 'Reading Response 5', 'assignment', 23, 0, 'open'),
+    past('101', 10, 'Lab 3: Forms', 'assignment', 26, 100),
+    past('102', 11, 'Problem Set 2', 'assignment', 32, 20),
+    past('104', 12, 'Essay 1 Draft', 'assignment', 38, 28),
+    past('101', 13, 'Lab 2: Typography', 'assignment', 44, 6)
+  ];
 
   const fetchedAt = new Date(now.getTime() - 20 * 60 * 1000).toISOString();
   const summarize = (modules) => {
@@ -118,6 +143,7 @@ export function demoData(now = new Date()) {
       { id: '090', name: 'Calculus I (Spring 2026)', code: 'DEMO-090', start: '2026-01-20T00:00:00Z', end: '2026-05-15T00:00:00Z', current: false, auto: false, active: false }
     ],
     items,
+    history,
     materials,
     submittedKeys: [],
     lastSync: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),

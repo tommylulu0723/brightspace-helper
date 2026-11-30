@@ -21,6 +21,8 @@ import { openFeedback, buildDiagnostics } from './feedback.js';
 import { startTour } from './tour.js';
 import { openDetail } from './detail.js';
 import { computeGpa, SCALE } from '../lib/gpa.js';
+import { renderHistoryView } from './history.js';
+import { historyView } from '../lib/history.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
 import { loadLang, loadTheme, applyTheme, THEMES } from '../lang.js';
@@ -31,7 +33,7 @@ const $ = (id) => document.getElementById(id);
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const NEW_MS = 7 * 24 * 3600 * 1000;
 let THEME = 'auto'; // 外观：auto / light / dark
-const VIEWS = ['deadlines', 'updates', 'materials', 'grades', 'settings'];
+const VIEWS = ['deadlines', 'updates', 'materials', 'grades', 'history', 'settings'];
 
 let state = { data: null, status: {}, overrides: {}, settings: {}, cloud: null, updates: [], seenAt: 0 };
 let viewSeenAt = null; // 打开动态页时的"已读"时间点：这次打开期间，新的那几条一直高亮
@@ -99,11 +101,12 @@ function render() {
   const ids = new Set(ctx.courses.map((c) => c.id));
   if (ui.course !== 'all' && !ids.has(ui.course)) ui.course = 'all';
 
-  for (const [tab, view] of [['tabDeadlines', 'deadlines'], ['tabUpdates', 'updates'], ['tabMaterials', 'materials'], ['tabGrades', 'grades']]) $(tab).setAttribute('aria-selected', String(ui.view === view));
+  for (const [tab, view] of [['tabDeadlines', 'deadlines'], ['tabUpdates', 'updates'], ['tabMaterials', 'materials'], ['tabGrades', 'grades'], ['tabHistory', 'history']]) $(tab).setAttribute('aria-selected', String(ui.view === view));
   $('viewDeadlines').hidden = ui.view !== 'deadlines';
   $('viewUpdates').hidden = ui.view !== 'updates';
   $('viewMaterials').hidden = ui.view !== 'materials';
   $('viewGrades').hidden = ui.view !== 'grades';
+  $('viewHistory').hidden = ui.view !== 'history';
   $('viewSettings').hidden = ui.view !== 'settings';
   $('side').hidden = ui.view === 'settings';
   $('searchBox').hidden = ui.view === 'settings' || ui.view === 'grades';
@@ -120,6 +123,11 @@ function render() {
   else if (ui.view === 'updates') renderUpdates(ctx);
   else if (ui.view === 'materials') renderMaterials(ctx);
   else if (ui.view === 'grades') renderGrades(ctx);
+  else if (ui.view === 'history') renderHistoryView($('historyBox'), $('hiSubtitle'), {
+    state, courses: ctx.courses, colors: ctx.colors, names: ctx.names, course: ui.course, now,
+    onOpen: (it) => showDetail(it, ctx), onDone: (it) => setDone(it, true),
+    showAll: histAll, onShowAll: () => { histAll = true; render(); }
+  });
   else renderSettingsView($('settingsRoot'), appCtx());
 }
 
@@ -216,6 +224,10 @@ function renderSide(ctx) {
     if (ui.view === 'updates') {
       const seen = viewSeenAt ?? state.seenAt ?? 0;
       return feedFor(new Set()).filter((e) => (cid === 'all' || e.courseId === cid) && Date.parse(e.at) > seen).length || null;
+    }
+    if (ui.view === 'history') {
+      const ids = new Set(cid === 'all' ? ctx.courses.map((c) => String(c.id)) : [String(cid)]);
+      return historyView({ history: state.data?.history || [], items: state.data?.items || [], overrides: state.overrides, now: ctx.now, courseIds: ids }).stats.overdue || null;
     }
     if (ui.view === 'grades') {
       const g = state.data?.grades || {};
@@ -923,6 +935,7 @@ function gradeRow(it, colors, names, showCourse, picker = null) {
 }
 
 let sylTimer = null;
+let histAll = false;
 
 // ---------------- 其他 ----------------
 let resyncTimer = null;
@@ -994,6 +1007,7 @@ $('tabDeadlines').addEventListener('click', () => setView('deadlines'));
 $('tabMaterials').addEventListener('click', () => setView('materials'));
 $('tabUpdates').addEventListener('click', () => setView('updates'));
 $('tabGrades').addEventListener('click', () => setView('grades'));
+$('tabHistory').addEventListener('click', () => setView('history'));
 $('accountBtn').addEventListener('click', () => (ui.view === 'settings' ? setView('deadlines') : openSettings('account')));
 $('manageCourses').addEventListener('click', () => openSettings('courses'));
 $('syncBtn').addEventListener('click', () => doSync());

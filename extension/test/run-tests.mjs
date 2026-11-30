@@ -249,8 +249,16 @@ await test('完整同步：课程筛选、去重、日历过滤', async () => {
   console.log(`    (${res.items.length} 项，${res.requestCount} 次请求)`);
 });
 await test('已确认提交过的作业，下次同步不再重复查询', async () => {
-  const { srv } = await fullSync({ prev: { submittedKeys: ['101:12'] } });
+  const { srv } = await fullSync({ prev: { submittedKeys: ['101:12'], submittedAt: { '101:12': '2026-10-01T10:00:00.000Z' } } });
   assert.ok(!srv.calls.some((p) => p.includes('/folders/12/submissions')));
+});
+await test('提交时间：旧数据里没记过时间的补读一次，之后记进历史', async () => {
+  const { srv, res } = await fullSync({ prev: { submittedKeys: ['101:12'] } });
+  assert.ok(srv.calls.some((p) => p.includes('/folders/12/submissions')), '没记过提交时间：补读一次');
+  assert.ok('101:12' in res.submittedAt, '读过之后记下来（哪怕没有时间），下次不再读');
+  assert.ok(res.submittedKeys.includes('101:12'), '补读不会把已确认提交的变回没交');
+  assert.ok(Array.isArray(res.history));
+  assert.ok(res.history.every((h) => Date.parse(h.due) < Date.now() + 400 * 86400e3));
 });
 await test('移除的课不发请求，但在课程管理里还能看到', async () => {
   const { srv, res } = await fullSync({ settings: { hiddenCourseIds: ['103'] } });

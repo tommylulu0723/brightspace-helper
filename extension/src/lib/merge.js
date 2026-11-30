@@ -56,7 +56,8 @@ export function mergeItems(raw) {
       url: r.url || null,
       source: r.source,
       sources: [r.source],
-      signals: [...(r.signals || [])]
+      signals: [...(r.signals || [])],
+      ...(r.submittedAt ? { submittedAt: r.submittedAt } : {})
     };
     const key = `${item.courseId}|${normTitle(r.title)}`;
     const bucket = groups.get(key) || [];
@@ -77,6 +78,7 @@ export function mergeItems(raw) {
     match.type = primary.type === 'other' || primary.type === 'event' ? other.type : primary.type;
     match.source = primary.source;
     if ((STATUS_RANK[item.status] || 0) > (STATUS_RANK[match.status] || 0)) match.status = item.status;
+    if (!match.submittedAt && item.submittedAt) match.submittedAt = item.submittedAt;
     match.ids.push(...item.ids);
     match.sources.push(...item.sources);
     match.signals.push(...item.signals);

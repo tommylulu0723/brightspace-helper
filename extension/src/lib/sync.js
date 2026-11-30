@@ -4,6 +4,7 @@ import { mergeItems, isStartEvent } from './merge.js';
 import { parseQuizListHtml, parseDropboxListHtml, gradeIndex, combineStatus } from './status.js';
 import { flattenToc, tocFromStructure } from './materials.js';
 import { gradesFrom, newsFrom } from './extras.js';
+import { mergeHistory } from './history.js';
 
 const DAY = 24 * 3600 * 1000;
 export const WINDOW_PAST_DAYS = 14;
@@ -77,6 +78,18 @@ export function submissionStatus(data) {
   return 'open';
 }
 
+/** 最近一次提交的时间（没有提交记录返回 null） */
+export function latestSubmission(data) {
+  let best = null;
+  for (const e of Array.isArray(data) ? data : data ? [data] : []) {
+    for (const s of e?.Submissions || []) {
+      const d = s?.SubmissionDate;
+      if (d && (!best || Date.parse(d) > Date.parse(best))) best = d;
+    }
+  }
+  return best;
+}
+
 const CONTENT_TYPE = { 3: 'assignment', 4: 'quiz', 5: 'discussion', 6: 'discussion' };
 
 function calendarType(ev) {
@@ -137,17 +150,23 @@ async function syncCourse(c, ctx) {
       const key = `${c.id}:${f.Id}`;
       const signals = [];
       const votes = [];
-      if (prevSubmitted.has(key)) {
+      let submittedAt = null;
+      // 之前确认交过、而且提交时间也记下了：不用再读；没记过时间的（旧版本的数据）补读一次
+      if (prevSubmitted.has(key) && key in ctx.prevSubAt) {
         votes.push('submitted');
         signals.push('之前已确认提交');
+        submittedAt = ctx.prevSubAt[key] || null;
       } else {
         try {
-          const s = submissionStatus(await client.mySubmissions(c.id, f.Id));
+          const subs = await client.mySubmissions(c.id, f.Id);
+          const s = prevSubmitted.has(key) ? 'submitted' : submissionStatus(subs);
+          submittedAt = latestSubmission(subs);
           votes.push(s);
           signals.push(`提交记录接口：${s}`);
         } catch (e) {
           soft(e, warnings, `${c.name} 提交记录`);
           signals.push('提交记录接口：读不到');
+          if (prevSubmitted.has(key)) votes.push('submitted');
         }
         if (!votes.includes('submitted')) {
           const page = (await dropboxPage()).get(String(f.Id));
@@ -157,9 +176,9 @@ async function syncCourse(c, ctx) {
         }
       }
       const status = combineStatus(votes);
-      if (status === 'submitted') submittedKeys.add(key);
+      if (status === 'submitted') { submittedKeys.add(key); ctx.submittedAt[key] = submittedAt || ''; }
       raw.push({
-        source: 'dropbox', courseId: c.id, entityId: f.Id, title: f.Name, type: 'assignment', due, status, signals,
+        source: 'dropbox', courseId: c.id, entityId: f.Id, title: f.Name, type: 'assignment', due, status, signals, submittedAt,
         url: `${base}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${f.Id}&ou=${c.id}`
       });
     }
@@ -273,6 +292,8 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
     from: new Date(now.getTime() - WINDOW_PAST_DAYS * DAY),
     to: new Date(now.getTime() + WINDOW_FUTURE_DAYS * DAY),
     prevSubmitted: new Set(prev.submittedKeys || []),
+    prevSubAt: prev.submittedAt || {},
+    submittedAt: {},
     prevMaterials: prev.materials || {},
     submittedKeys: new Set(),
     news: [],
@@ -342,6 +363,8 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
     news: ctx.news.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)),
     grades: ctx.grades,
     submittedKeys: [...ctx.submittedKeys],
+    submittedAt: ctx.submittedAt,
+    history: mergeHistory(prev.history, items, now),
     lastSync: now.toISOString(),
     warnings,
     requestCount: client.requestCount,
