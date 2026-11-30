@@ -33,7 +33,10 @@ export function createStore() {
       applyUpdate: () => chrome.runtime.sendMessage({ type: 'applyUpdate' }),
       detail: (item) => chrome.runtime.sendMessage({ type: 'detail', item: { id: item.id, ids: item.ids, courseId: item.courseId } }),
       syllabusSources: (courseId) => chrome.runtime.sendMessage({ type: 'syllabusSources', courseId }),
-      fetchFile: (url) => chrome.runtime.sendMessage({ type: 'fetchFile', url })
+      fetchFile: (url) => chrome.runtime.sendMessage({ type: 'fetchFile', url }),
+      fetchExternal: (url) => chrome.runtime.sendMessage({ type: 'fetchExternal', url }),
+      // 必须在你点按钮的时候调用（Chrome 的规定）
+      allowSite: (origin) => chrome.permissions.request({ origins: [origin] }).catch(() => false)
     };
   }
 
@@ -71,7 +74,9 @@ export function createStore() {
     verify: async () => ({ ok: true }),
     maybeSync: async () => ({ ok: true }),
     applyUpdate: async () => location.reload(),
-    syllabusSources: async (courseId) => ({ ok: true, html: demoSyllabus(courseId), attachment: null }),
+    syllabusSources: async (courseId) => ({ ok: true, html: demoSyllabus(courseId), attachment: null, modules: [] }),
+    fetchExternal: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
+    allowSite: async () => true,
     fetchFile: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
     detail: async (item) => {
       await new Promise((r) => setTimeout(r, 500));

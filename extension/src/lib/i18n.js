@@ -338,6 +338,8 @@ const D = [
   ['这个 Brightspace 账号已经绑定了另一个课程助手账号', 'This Brightspace account is already linked to another Course Helper account'],
   ['按课程筛选', 'Filter by course'],
   // ---------- 加权成绩（syllabus 权重） ----------
+  ['允许读取 {}', 'Allow reading {}'], ['正在读取 syllabus…', 'Reading the syllabus…'],
+  ['这门课的 syllabus 是一个外部网页（{}）。Chrome 要你同意一次，课程助手才能读这个网站；只用来读 syllabus。', 'This course\'s syllabus is an external web page ({}). Chrome needs your OK once before Course Helper can read that site; it\'s only used to read the syllabus.'],
   ['加权成绩', 'Weighted grade'], ['待确认', 'Unconfirmed'], ['来源：', 'Source: '], ['课程概览', 'course overview'], ['（课程概览）', ' (course overview)'],
   ['确认 / 修改权重', 'Confirm / edit weights'], ['修改权重', 'Edit weights'], ['手动填写权重', 'Enter weights manually'], ['重新读取 syllabus', 'Re-read syllabus'],
   ['正在重新读取 syllabus…', 'Re-reading the syllabus…'], ['需要先登录 Brightspace 才能读取 syllabus', 'Log in to Brightspace first to read the syllabus'],

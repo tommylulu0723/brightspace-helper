@@ -241,6 +241,9 @@ export function createClient({ base = BASE_URL, fetcher = defaultFetch, fallback
     overview(ou) {
       return get(`${le()}/${ou}/overview`);
     },
+    contentModule(ou, moduleId) {
+      return get(`${le()}/${ou}/content/modules/${moduleId}`);
+    },
     overviewAttachmentUrl(ou) {
       return `${base}${le()}/${ou}/overview/attachment`;
     },

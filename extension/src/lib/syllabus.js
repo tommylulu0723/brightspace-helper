@@ -51,6 +51,21 @@ export function syllabusCandidates(materials, max = 6) {
   return out.sort((a, b) => b.score - a.score).slice(0, max);
 }
 
+/** 说明文字（HTML 或纯文本）里的外部链接，去重，最多 max 个；Brightspace 自己的链接不算 */
+export function linksIn(html, { base = 'https://brightspace.nyu.edu', max = 4 } = {}) {
+  const out = [];
+  const add = (raw) => {
+    const u = String(raw || '').replace(/&amp;/g, '&').replace(/[)\].,;'"]+$/, '').trim();
+    if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(u) || u.startsWith(`${base}/`) || out.includes(u)) return;
+    if (/\.(png|jpe?g|gif|svg|css|js|mp4|zip)(\?|$)/i.test(u) || /zoom\.us|youtube\.com|youtu\.be|mailto:/i.test(u)) return;
+    out.push(u);
+  };
+  const s = String(html || '');
+  for (const m of s.matchAll(/href\s*=\s*["']([^"']+)["']/gi)) add(m[1]);
+  for (const m of s.replace(/<[^>]+>/g, ' ').matchAll(/https?:\/\/[^\s<>"']+/gi)) add(m[0]);
+  return out.slice(0, max);
+}
+
 // ---------------- 2. 从文字里读权重 ----------------
 const GRADING_RE = /grading|grade\s*(breakdown|distribution|composition|components?|calculation|weights?)|evaluation|assessment|course\s*requirements?|how\s*(you|your grade)|final\s*grade|weight|成绩(构成|组成|评定|比例)|评分|考核/i;
 const KNOWN_RE = /home\s*work|\bhw\b|assignment|problem\s*set|quiz|exam|mid-?\s*term|final|project|participation|attendance|lab|paper|essay|presentation|discussion|reflection|journal|report|test|portfolio|case|reading|作业|考试|测验|期中|期末|出勤|参与|项目|论文|展示/i;

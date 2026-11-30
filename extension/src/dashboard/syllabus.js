@@ -1,12 +1,12 @@
 // 自动找每门课的 syllabus → 读出各部分权重 → 成绩页显示加权成绩。
 // 读文件都在本机完成（PDF 用自带的 pdf.js，Word 直接解压），不上传任何内容。
 import { htmlToPlain, gradeTone } from '../lib/extras.js';
-import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor, bsWeighted } from '../lib/syllabus.js';
+import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor, bsWeighted, linksIn } from '../lib/syllabus.js';
 import { h, icon, I, toast } from './ui.js';
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
-const PARSER_V = 2;
-const RETRY_MS = { found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
+const PARSER_V = 3;
+const RETRY_MS = { needperm: 86400e3, found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
 
 // ---------------- 把文件变成文字 ----------------
 const b64Bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -159,6 +159,29 @@ export async function readSyllabus(store, courseId, materials) {
     const w = text ? parseWeights(text) : null;
     if (w && (!best || w.score + rank > best.rank)) best = { rank: w.score + rank, status: 'found', file: src, cats: w.cats, kind: w.kind, at, v: PARSER_V };
   };
+  // 外部链接：系里的网站、Google Docs…… 读网页（或链接指向的 PDF / Word）；没读到就再跟一层"grading / policies"之类的链接
+  let needPerm = null;
+  const seen = new Set();
+  const external = async (url, title, rank, depth = 0) => {
+    if (seen.has(url) || seen.size >= 8) return;
+    seen.add(url);
+    let host = '';
+    try { host = new URL(url).hostname; } catch { return; }
+    const s = { name: title && title !== url ? title : host, open: url, where: 'link' };
+    file ||= s;
+    const r = await store.fetchExternal(url);
+    if (!r?.ok) { if (r?.code === 'NEED_PERMISSION') needPerm ||= { origin: r.origin, host: r.host }; return; }
+    const before = best;
+    tryText(await fileText(r.file).catch(() => ''), s, rank);
+    if (best !== before || depth > 0 || !/html/i.test(r.file.contentType || '')) return;
+    const html = new TextDecoder().decode(b64Bytes(r.file.b64).subarray(0, 1_000_000));
+    const next = [];
+    for (const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+      if (!/grad|polic|syllab|assess|evaluat|requirement/i.test(`${m[1]} ${m[2]}`)) continue;
+      try { const u = new URL(m[1], r.file.url || url); if (u.origin === new URL(r.file.url || url).origin && !next.includes(u.href)) next.push(u.href); } catch { /* ignore */ }
+    }
+    for (const u of next.slice(0, 3)) await external(u, title, rank, 1);
+  };
   try {
     const src = await store.syllabusSources(courseId);
     if (src && !src.ok && src.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at };
@@ -169,9 +192,16 @@ export async function readSyllabus(store, courseId, materials) {
         tryText(await fileText(src.attachment).catch(() => ''), s, 3);
       }
       if (src.html) tryText(htmlText(src.html), { name: '', where: 'overview' }, 3);
+      // 章节说明里直接写了权重，或者只贴了一个链接（syllabus 在别的网站上）
+      for (const m of src.modules || []) {
+        tryText(htmlText(m.html), { name: m.title, where: 'module' }, 3);
+        for (const url of linksIn(m.html)) await external(url, m.title, 3);
+      }
+      for (const url of linksIn(src.html, { max: 2 })) await external(url, '', 1);
     }
     for (const c of syllabusCandidates(materials)) {
       const s = { name: c.title || c.filename, open: c.open, where: 'content' };
+      if (c.kind === 'link') { if (c.strong && c.open) await external(c.open, c.title, 3); continue; }
       if (c.strong) file ||= s;
       if (!c.readable || !c.download) continue;
       const r = await store.fetchFile(c.download);
@@ -183,6 +213,7 @@ export async function readSyllabus(store, courseId, materials) {
     if (best) { delete best.rank; return best; }
     return { status: 'error', code: 'ERROR', error: e?.message || String(e), file, at, v: PARSER_V };
   }
+  if (needPerm) return { status: 'needperm', file, perm: needPerm, at, v: PARSER_V };
   return file ? { status: 'unreadable', file, at, v: PARSER_V } : { status: 'notfound', at, v: PARSER_V };
 }
 
@@ -250,12 +281,17 @@ export function weightPanel({ state, store, courseId, syllabus, target, onTarget
     h('button', { type: 'button', class: 'btn small ghost', onClick: reread }, icon(I.refresh, 14), '重新读取 syllabus'));
 
   if (!w.result) {
+    const allow = syl?.status === 'needperm' && syl.perm ? h('button', { type: 'button', class: 'btn small primary', onClick: async (e) => {
+      e.currentTarget.disabled = true;
+      if (await store.allowSite(syl.perm.origin)) { toast('正在读取 syllabus…'); await autoReadSyllabi(store, state, { force: courseId }); } else e.currentTarget.disabled = false;
+    } }, `允许读取 ${syl.perm.host}`) : null;
     const why = !syl ? '正在找这门课的 syllabus…'
+      : syl.status === 'needperm' ? `这门课的 syllabus 是一个外部网页（${syl.perm?.host || ''}）。Chrome 要你同意一次，课程助手才能读这个网站；只用来读 syllabus。`
       : syl.status === 'unreadable' ? '找到了 syllabus，但没能从里面读出各部分的百分比（可能是扫描版、外部链接，或者写法比较特殊）。可以打开看一眼，手动填一次。'
         : syl.status === 'error' ? '读取 syllabus 时出错了，稍后会自动重试。'
           : '没在这门课的 Brightspace 里找到 syllabus（老师可能是用邮件或别的网站发的）。可以手动填一次各部分的权重。';
     return h('section', { class: 'weight-panel empty-wp' },
-      h('div', { class: 'wp-head' }, h('div', {}, h('h2', {}, '加权成绩'), h('p', { class: 'muted' }, why), source), tools));
+      h('div', { class: 'wp-head' }, h('div', {}, h('h2', {}, '加权成绩'), h('p', { class: 'muted' }, why), source), h('div', { class: 'wp-tools' }, allow, ...tools.children)));
   }
 
   const r = w.result;

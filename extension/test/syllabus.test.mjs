@@ -1,6 +1,6 @@
 // Syllabus 权重 → 加权成绩：node test/syllabus.test.mjs
 import assert from 'node:assert/strict';
-import { parseWeights, matchItems, weightedGrade, neededFor, bsWeighted, syllabusCandidates } from '../src/lib/syllabus.js';
+import { parseWeights, matchItems, weightedGrade, neededFor, bsWeighted, syllabusCandidates, linksIn } from '../src/lib/syllabus.js';
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log(`  ✓ ${name}`); };
@@ -136,6 +136,13 @@ test('在课件里找 syllabus：文件名优先，读不了的格式排后面',
   assert.deepEqual(c.map((x) => x.id), ['4', '5', '3', '2']);
   assert.equal(c[0].readable, true);
   assert.equal(c[2].readable, false);
+});
+
+test('syllabus 只是一个链接：从章节说明里找出外部链接；网页里的列表能读出权重', () => {
+  const html = '<p><a href="https://cs.nyu.edu/courses/fall26/X/syllabus/index.html">https://cs.nyu.edu/courses/fall26/X/syllabus/index.html</a></p> Zoom: https://nyu.zoom.us/j/1 and https://brightspace.nyu.edu/d2l/home, doc (https://docs.google.com/document/d/abc/edit).';
+  assert.deepEqual(linksIn(html), ['https://cs.nyu.edu/courses/fall26/X/syllabus/index.html', 'https://docs.google.com/document/d/abc/edit']);
+  assert.deepEqual(linksIn('no links here'), []);
+  assert.equal(W('Grading\n• Assignments (10): 40%\n• Midterm Exam: 20%\n• Final Project: 25%\n• Quizzes & Participation: 15%\nLate policy\n10% off per day late.'), 'Assignments=40 | Midterm Exam=20 | Final Project=25 | Quizzes & Participation=15');
 });
 
 console.log(`\n全部 ${n} 个测试通过`);

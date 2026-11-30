@@ -154,6 +154,26 @@ async function fetchBinary(url) {
   return { b64: out.b64, contentType: out.contentType, name: dispositionName(out.disp), size: out.size };
 }
 
+// 读 syllabus 链接指向的外部网页 / 文件（老师把 syllabus 放在系里的网站、Google Docs 上）。只读，只走 https。
+async function fetchExternal(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return { ok: false, code: 'ERROR', error: '链接格式不对' }; }
+  if (u.protocol === 'http:') u.protocol = 'https:';
+  if (u.protocol !== 'https:' || /^(localhost$|[\d.]+$|\[)/.test(u.hostname) || !u.hostname.includes('.')) return { ok: false, code: 'ERROR', error: '只能读 https 网页' };
+  // Google Docs：换成"导出为网页"的地址，表格结构还在
+  const gd = /^\/document\/(?:u\/\d+\/)?d\/([\w-]+)/.exec(u.pathname);
+  if (u.hostname === 'docs.google.com' && gd) u = new URL(`https://docs.google.com/document/d/${gd[1]}/export?format=html`);
+  const origin = `${u.origin}/*`;
+  if (!(await chrome.permissions.contains({ origins: [origin] }))) return { ok: false, code: 'NEED_PERMISSION', origin, host: u.hostname };
+  const r = await fetch(u.href, { credentials: 'include', cache: 'no-store', redirect: 'follow' });
+  if (!r.ok) return { ok: false, code: 'ERROR', error: `网页返回 ${r.status}` };
+  // 被转到登录页（Google、NYU 登录）：读到的不是 syllabus
+  if (/accounts\.google\.com|\/ServiceLogin|shibboleth|login\.nyu\.edu|\/idp\//i.test(r.url)) return { ok: false, code: 'ERROR', error: '需要登录才能看' };
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > MAX_FILE) return { ok: false, code: 'ERROR', error: '文件太大' };
+  return { ok: true, file: { b64: toB64(buf), contentType: r.headers.get('content-type') || '', name: dispositionName(r.headers.get('content-disposition')), size: buf.byteLength, url: r.url } };
+}
+
 // 备用请求方式：后台请求带不上登录态时，借一个 Brightspace 标签页去请求（没开着就在后台自动开一个）
 async function tabFetcher(url) {
   const id = await brightspaceTab();
@@ -851,13 +871,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           try { ov = await client.overview(msg.courseId); } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; }
           let attachment = null;
           if (ov?.HasAttachment) { try { attachment = await fetchBinary(client.overviewAttachmentUrl(msg.courseId)); } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; } }
-          return { html: ov?.Description?.Html || ov?.Description?.Text || '', attachment };
+          // 名字像 syllabus 的章节：老师有时只在章节说明里贴一个链接（syllabus 在别的网站上）
+          const modules = [];
+          try {
+            const toc = await client.contentToc(msg.courseId);
+            const hits = [];
+            const walk = (list, depth) => { for (const m of list || []) { if (!m.IsHidden && /syllab|course\s*(info|outline|overview|polic)|grading|大纲/i.test(m.Title || '')) hits.push(m); if (depth < 2) walk(m.Modules, depth + 1); } };
+            walk(toc?.Modules, 0);
+            for (const m of hits.slice(0, 3)) {
+              let d = m.Description;
+              if (!d) { try { d = (await client.contentModule(msg.courseId, m.ModuleId ?? m.Id))?.Description; } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; } }
+              const html = d?.Html || d?.Text || '';
+              if (html) modules.push({ title: m.Title || '', html });
+            }
+          } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; }
+          return { html: ov?.Description?.Html || ov?.Description?.Text || '', attachment, modules };
         });
         sendResponse({ ok: true, ...out });
       } catch (e) {
         sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) });
       }
     })();
+    return true;
+  }
+  if (msg && msg.type === 'fetchExternal' && typeof msg.url === 'string') {
+    fetchExternal(msg.url).then(sendResponse).catch((e) => sendResponse({ ok: false, code: 'ERROR', error: e?.message || String(e) }));
     return true;
   }
   if (msg && msg.type === 'fetchFile' && typeof msg.url === 'string' && msg.url.startsWith(`${BASE_URL}/`)) {

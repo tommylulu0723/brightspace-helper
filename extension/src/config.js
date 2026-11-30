@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.9.2',
+    d: '2026-11-30',
+    items: [
+      'syllabus 只是一个链接（放在系里的网站、Google Docs 上）的课也能读了：会自动打开链接读里面的成绩构成',
+      'NYU 的网站和 Google Docs 可以直接读；其他网站第一次需要你点一下"允许读取"'
+    ],
+    en: [
+      'Courses whose syllabus is just a link (a department website, Google Docs) now work: Course Helper follows the link and reads the grade breakdown',
+      'NYU sites and Google Docs are read directly; for other sites you click "Allow reading" once'
+    ]
+  },
+  {
     v: '1.9.1',
     d: '2026-11-29',
     items: [
