@@ -1,0 +1,256 @@
+// Syllabus 权重 → 加权成绩。全部是纯函数：
+//   1. syllabusCandidates：在课件里找像 syllabus 的文件
+//   2. parseWeights：从 syllabus 的文字里读出"Homework 30% / Midterm 25% / …"
+//   3. matchItems：把成绩册里的每一项归到某个类别
+//   4. weightedGrade / neededFor：算当前加权成绩、达到目标还需要多少
+//   5. bsWeighted：老师在 Brightspace 成绩册里设了权重时，直接用它的
+
+const norm = (s) => String(s || '')
+  .replace(/[  -​　]/g, ' ')
+  .replace(/％/g, '%')
+  .replace(/[‐‑‒–—―]/g, '-')
+  .replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+
+// ---------------- 1. 找 syllabus 文件 ----------------
+const SYL_STRONG = /syllab|教学大纲|课程大纲|大纲/i;
+const SYL_WEAK = /course\s*(outline|information|info|overview|guide|policies|policy|description)|grading\s*(policy|breakdown|scheme)|class\s*policies|getting\s*started|start\s*here|welcome|课程(介绍|信息|说明)/i;
+const READABLE = new Set(['pdf', 'docx', 'html', 'htm', 'txt', 'md']);
+
+/** materials: { modules: [{ path: [...], topics: [...] }] } → 按可能性排好的候选文件（最多 max 个） */
+export function syllabusCandidates(materials, max = 4) {
+  const out = [];
+  for (const m of materials?.modules || []) {
+    const pathText = (m.path || []).join(' / ');
+    for (const t of m.topics || []) {
+      const own = `${t.title || ''} ${t.filename || ''}`;
+      let score = 0;
+      if (SYL_STRONG.test(own)) score = 100;
+      else if (SYL_STRONG.test(pathText)) score = 60;
+      else if (SYL_WEAK.test(own)) score = 40;
+      else if (SYL_WEAK.test(pathText)) score = 15;
+      if (!score) continue;
+      const readable = t.kind === 'file' && READABLE.has(t.ext);
+      if (t.kind === 'file' && !readable) score -= 30; // pptx / doc 等读不了，但可以告诉用户"在这"
+      if (t.kind === 'link') score -= 20;
+      if (t.ext === 'pdf' || t.ext === 'docx') score += 5;
+      out.push({ id: t.id, title: t.title, filename: t.filename || '', ext: t.ext || '', kind: t.kind, open: t.open, download: t.download, readable, strong: SYL_STRONG.test(own) || SYL_STRONG.test(pathText), score });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, max);
+}
+
+// ---------------- 2. 从文字里读权重 ----------------
+const GRADING_RE = /grading|grade\s*(breakdown|distribution|composition|components?|calculation|weights?)|evaluation|assessment|course\s*requirements?|how\s*(you|your grade)|final\s*grade|weight|成绩(构成|组成|评定|比例)|评分|考核/i;
+const KNOWN_RE = /home\s*work|\bhw\b|assignment|problem\s*set|quiz|exam|mid-?\s*term|final|project|participation|attendance|lab|paper|essay|presentation|discussion|reflection|journal|report|test|portfolio|case|reading|作业|考试|测验|期中|期末|出勤|参与|项目|论文|展示/i;
+const TOTAL_RE = /^(total|sum|overall|合计|总计|总分)\b/i;
+
+function cleanLabel(s) {
+  let t = String(s || '')
+    .replace(/\([^)]*\)/g, ' ')                       // 括号里的补充说明
+    .replace(/^[\s•·●○▪■□◦*\-–>|]+/, '')
+    .replace(/^(\(?\d{1,2}[.)]|[a-z][.)]|[ivx]{1,4}[.)])\s+/i, '')
+    .replace(/\s*(?:[:=|\-.…·_]|\.{2,})+\s*$/, '')
+    .replace(/(\s+(is|are|will be|worth|counts?( for)?|count( for)?|accounts? for|makes? up|comprises?|constitutes?|equals?|represents?|=))+\s*$/i, '')
+    .replace(/^.*[:.;]\s+(?=\S)/, '')                 // "Your final grade: Homework" → "Homework"
+    .replace(/,\s*(which|that|and they)\b.*$/i, '')
+    .replace(/^there\s+(will be|are|is)\s+/i, '')
+    .replace(/^(the|a|an|each|all|your|one|two|three|four|five)\s+/i, '')
+    .replace(/^(of\s+(the|your)\s+(final\s+|course\s+|total\s+|overall\s+)?grade)\b[\s:,-]*/i, '')
+    .replace(/\s*(?:[:=|\-.…·_])+\s*$/, '')
+    .replace(/[|\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (t.length > 70) t = '';
+  return /[a-z一-鿿]/i.test(t) ? t : '';
+}
+
+/** 一行里的"名称 + 数字"：unit 是 '%' 或 'pts' */
+function pairsOf(lines, unit) {
+  const re = unit === '%'
+    ? /(\d{1,3}(?:\.\d+)?)\s*(?:%|percent\b)/gi
+    : /(\d{1,4}(?:\.\d+)?)\s*(?:points?|pts?)\b/gi;
+  const out = [];
+  lines.forEach((line, li) => {
+    const hits = [];
+    for (const m of line.matchAll(re)) {
+      const before = line.slice(0, m.index);
+      const after = line.slice(m.index + m[0].length);
+      const val = Number(m[1]);
+      // 等级线（90-100%、93% - 96%、≥90%）、"每次 5%"、"4 x 5%"：不是类别权重
+      if (/\d\s*(?:-|to)\s*$/i.test(before) || /^\s*(?:-|to\b)\s*\d/i.test(after)) continue;
+      if (/(?:[x×*@]|[<>≥≤]=?|above|below|least|over|under)\s*$/i.test(before)) continue;
+      if (/^\s*(?:each|apiece|per\b|\/|or\s+(?:above|higher|below|more|less))/i.test(after)) continue;
+      if (unit === '%' && (val <= 0 || val > 100)) continue;
+      if (unit === 'pts' && val <= 0) continue;
+      hits.push({ val, before, after });
+    }
+    if (!hits.length) return;
+    // 一行里写了好几项（"Problem Sets 30%, Quizzes 15%, Midterm 25%"）：每个数字配它前面（或后面）那一段
+    if (hits.length > 1) {
+      const seg = (i, side) => {
+        const h = hits[i];
+        if (side === 'before') { const prev = hits[i - 1]; return prev ? h.before.slice(line.length - prev.after.length) : h.before; }
+        const next = hits[i + 1];
+        return next ? h.after.slice(0, h.after.length - next.after.length).replace(re, ' ') : h.after;
+      };
+      const trim = (t) => cleanLabel(String(t).replace(/^[\s,;、，；/&]+(and\s+)?/i, '').replace(/[\s,;、，；/&]+(and)?\s*$/i, ''));
+      const sides = ['before', 'after'].map((side) => hits.map((_, i) => trim(seg(i, side)))).filter((ls) => ls.every(Boolean));
+      const known = (ls) => ls.filter((l) => KNOWN_RE.test(l)).length;
+      const labels = sides.sort((x, y) => known(y) - known(x))[0];
+      if (labels) { labels.forEach((label, i) => out.push({ label, val: hits[i].val, line: li, total: TOTAL_RE.test(label) })); return; }
+    }
+    const h = hits[0];
+    let label = cleanLabel(h.before) || cleanLabel(h.after.replace(re, ' '));
+    // 表格被拆成两行：名称在上一行（或下一行）
+    if (!label) {
+      const prev = lines[li - 1] || '';
+      const next = lines[li + 1] || '';
+      if (prev && !re.test(prev)) label = cleanLabel(prev);
+      re.lastIndex = 0;
+      if (!label && next && !re.test(next)) label = cleanLabel(next);
+      re.lastIndex = 0;
+    }
+    if (!label) return;
+    out.push({ label, val: h.val, line: li, total: TOTAL_RE.test(label) });
+  });
+  return out;
+}
+
+function bestWindow(pairs, lines, okSum) {
+  const list = pairs.filter((p) => !p.total);
+  let best = null;
+  for (let i = 0; i < list.length; i++) {
+    let sum = 0;
+    for (let j = i; j < list.length && j - i < 16; j++) {
+      if (j > i && list[j].line - list[j - 1].line > 8) break;
+      sum += list[j].val;
+      const n = j - i + 1;
+      if (n < 2 || !okSum(sum, list[i].line, list[j].line)) continue;
+      const names = new Set(list.slice(i, j + 1).map((p) => p.label.toLowerCase()));
+      if (names.size < n) continue; // 同一个名称出现两次：多半不是一张权重表
+      const head = lines.slice(Math.max(0, list[i].line - 6), list[i].line + 1).join(' ');
+      const known = list.slice(i, j + 1).filter((p) => KNOWN_RE.test(p.label)).length;
+      const score = (GRADING_RE.test(head) ? 10 : 0) + known * 2 + n - (list[j].line - list[i].line) / 20;
+      if (!best || score > best.score) best = { score, items: list.slice(i, j + 1), sum, known };
+    }
+  }
+  return best;
+}
+
+/**
+ * 返回 { cats: [{ name, weight }], kind: 'percent' | 'points', total } 或 null
+ * 只认"加起来正好是 100%"（或一组分数）的一段，避免把迟交扣分、等级线当成权重。
+ */
+export function parseWeights(text) {
+  const lines = norm(text).split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim());
+  const pct = bestWindow(pairsOf(lines, '%'), lines, (s) => Math.abs(s - 100) <= 0.6);
+  if (pct && pct.known >= 1) {
+    return { kind: 'percent', total: 100, cats: pct.items.map((p) => ({ name: p.label, weight: p.val })) };
+  }
+  // 按分数给的（Midterm 100 points …）：要有"总分"对得上，或者加起来是个整数
+  const ptsPairs = pairsOf(lines, 'pts');
+  const totals = new Set(ptsPairs.filter((p) => p.total).map((p) => p.val));
+  const pts = bestWindow(ptsPairs, lines, (s) => totals.has(s) || [100, 200, 300, 400, 500, 1000].includes(s));
+  if (pts && pts.known >= 2 && pts.items.length >= 3) {
+    return { kind: 'points', total: pts.sum, cats: pts.items.map((p) => ({ name: p.label, weight: Math.round((p.val / pts.sum) * 1000) / 10 })) };
+  }
+  if (pct) return { kind: 'percent', total: 100, cats: pct.items.map((p) => ({ name: p.label, weight: p.val })) };
+  return null;
+}
+
+// ---------------- 3. 成绩项归类 ----------------
+const GROUPS = [
+  ['midterm', /mid-?\s*terms?|期中/i],
+  ['final', /\bfinals?\b|期末/i],
+  ['exam', /exams?|tests?\b|考试/i],
+  ['quiz', /quiz(zes)?|测验/i],
+  ['homework', /home\s*works?|\bhws?\b|assignments?|problem\s*sets?|\bpsets?\b|\bps\s*\d|exercises?|作业/i],
+  ['lab', /\blabs?\b|laborator|实验/i],
+  ['project', /projects?|项目/i],
+  ['participation', /participat|attendance|engagement|in-?class|出勤|参与/i],
+  ['discussion', /discussions?|forums?|posts?\b|讨论/i],
+  ['paper', /papers?|essays?|writing|drafts?|论文|写作/i],
+  ['reflection', /reflections?|journals?|responses?|反思/i],
+  ['presentation', /presentations?|pitch|展示|演讲/i],
+  ['reading', /readings?|阅读/i],
+  ['case', /case\s*(stud|analys)|案例/i],
+  ['report', /reports?|报告/i],
+  ['peer', /peer/i],
+  ['group', /group|team|小组/i]
+];
+const keysOf = (name) => new Set(GROUPS.filter(([, re]) => re.test(name)).map(([k]) => k));
+const stem = (w) => w.toLowerCase().replace(/(zes|es|s)$/, '');
+// 数字也算（"Essay 2 final draft" 要归到 "Essay 2"，不是 "Essay 1"）
+const words = (name) => (String(name || '').toLowerCase().match(/[a-z\u4e00-\u9fff]+|\d+/g) || []).filter((w) => /^\d+$/.test(w) || (w.length > 2 && !/^(the|and|for|with|your)$/.test(w))).map((w) => (/^\d+$/.test(w) ? `#${Number(w)}` : stem(w)));
+
+/** 返回 { [itemId]: 类别下标 }；猜不出来的不放进去 */
+export function matchItems(cats, items) {
+  const info = cats.map((c) => ({ keys: keysOf(c.name), words: new Set(words(c.name)) }));
+  const out = {};
+  for (const it of items || []) {
+    const ik = keysOf(it.name);
+    const iw = words(it.name);
+    let best = -1, bestScore = 0;
+    info.forEach((c, i) => {
+      let s = 0;
+      for (const k of ik) if (c.keys.has(k)) s += 2;
+      for (const w of iw) if (c.words.has(w)) s += 1;
+      // "Final Project" 不该归到 "Final Exam"：类别里有、这一项没有的关键词要扣分
+      for (const k of c.keys) if (!ik.has(k)) s -= 0.5;
+      if (s > bestScore) { bestScore = s; best = i; }
+    });
+    if (best >= 0 && bestScore >= 1) out[it.id] = best;
+  }
+  return out;
+}
+
+// ---------------- 4. 计算 ----------------
+const r1 = (x) => Math.round(x * 10) / 10;
+
+/**
+ * cats: [{ name, weight }]；assign: { itemId: 下标 }（没有的用 matchItems 猜）
+ * 返回 { pct, coverage, totalWeight, earned, cats: [{ name, weight, pct, n }], unassigned }
+ *   pct = 已出分部分的加权成绩；coverage = 已出分的类别占总成绩多少
+ */
+export function weightedGrade(cats, items, assign = {}) {
+  const guess = matchItems(cats, items);
+  const acc = cats.map(() => ({ num: 0, den: 0, n: 0 }));
+  let unassigned = 0;
+  for (const it of items || []) {
+    if (it.num == null || !it.den) continue;
+    const idx = it.id in assign ? assign[it.id] : guess[it.id];
+    if (idx == null || idx < 0 || !acc[idx]) { if (idx !== -1) unassigned++; continue; }
+    acc[idx].num += it.num;
+    acc[idx].den += it.den;
+    acc[idx].n++;
+  }
+  let earned = 0, coverage = 0, totalWeight = 0;
+  const outCats = cats.map((c, i) => {
+    const w = Number(c.weight) || 0;
+    totalWeight += w;
+    const p = acc[i].den ? acc[i].num / acc[i].den : null;
+    if (p != null) { earned += w * p; coverage += w; }
+    return { name: c.name, weight: w, pct: p == null ? null : r1(p * 100), n: acc[i].n };
+  });
+  return { pct: coverage ? r1((earned / coverage) * 100) : null, coverage: r1(coverage), totalWeight: r1(totalWeight), earned, cats: outCats, unassigned };
+}
+
+/** 要让总成绩达到 target（百分数），还没出分的部分平均要拿到多少（百分数）；没有剩余部分时返回 null */
+export function neededFor(result, target) {
+  const remaining = result.totalWeight - result.coverage;
+  if (remaining <= 0.05) return null;
+  return r1(((target / 100) * result.totalWeight - result.earned) / remaining * 100);
+}
+
+/** 老师在 Brightspace 成绩册里设了权重：每一项自带"加权后的分数"，直接加起来 */
+export function bsWeighted(items) {
+  let n = 0, d = 0, used = 0, differs = false;
+  for (const it of items || []) {
+    if (it.wn == null || !it.wd) continue;
+    n += it.wn; d += it.wd; used++;
+    if (it.den && Math.abs(it.wd - it.den) > 1e-6) differs = true;
+  }
+  // 加权分母和原始分母完全一样：成绩册是按分数算的，不算"设了权重"
+  if (!used || !d || !differs) return null;
+  return { pct: r1((n / d) * 100), coverage: r1(d), totalWeight: 100, earned: n, n: used };
+}

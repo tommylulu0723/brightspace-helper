@@ -23,7 +23,7 @@ export class ApiError extends Error {
   }
 }
 
-const LOGIN_URL_RE = /\/d2l\/login|shibboleth|\/idp\/|\/sso\/|duosecurity|login\.nyu\.edu/i;
+export const LOGIN_URL_RE = /\/d2l\/login|shibboleth|\/idp\/|\/sso\/|duosecurity|login\.nyu\.edu/i;
 
 // 把一次请求的结果（不管来自后台 fetch 还是页面里的 fetch）统一解读
 export function interpretResponse(r, path) {
@@ -235,6 +235,14 @@ export function createClient({ base = BASE_URL, fetcher = defaultFetch, fallback
 
     topicFileUrl(ou, topicId) {
       return `${base}${le()}/${ou}/content/topics/${topicId}/file`;
+    },
+
+    // ---------- 课程概览（很多老师把 syllabus 放在这里） ----------
+    overview(ou) {
+      return get(`${le()}/${ou}/overview`);
+    },
+    overviewAttachmentUrl(ou) {
+      return `${base}${le()}/${ou}/overview/attachment`;
     },
 
     // ---------- 作业详情（点开一项时才读） ----------

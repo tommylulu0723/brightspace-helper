@@ -1,8 +1,8 @@
 // 界面读写数据的统一入口。装成插件时用 chrome.storage；
 // 没有 chrome.storage（直接用网页服务器打开 html）时进入演示模式，显示示例数据。
-import { demoData, demoDetail } from './demo.js';
+import { demoData, demoDetail, demoSyllabus } from './demo.js';
 
-export const KEYS = ['data', 'status', 'overrides', 'overridesAt', 'settings', 'settingsAt', 'cloud', 'updates', 'seenAt', 'pendingUpdate'];
+export const KEYS = ['data', 'status', 'overrides', 'overridesAt', 'settings', 'settingsAt', 'cloud', 'updates', 'seenAt', 'pendingUpdate', 'syllabus'];
 
 export function createStore() {
   const ext = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
@@ -31,7 +31,9 @@ export function createStore() {
       maybeSync: () => chrome.runtime.sendMessage({ type: 'maybeSync' }),
       testUpdate: () => chrome.runtime.sendMessage({ type: 'testUpdate' }),
       applyUpdate: () => chrome.runtime.sendMessage({ type: 'applyUpdate' }),
-      detail: (item) => chrome.runtime.sendMessage({ type: 'detail', item: { id: item.id, ids: item.ids, courseId: item.courseId } })
+      detail: (item) => chrome.runtime.sendMessage({ type: 'detail', item: { id: item.id, ids: item.ids, courseId: item.courseId } }),
+      syllabusSources: (courseId) => chrome.runtime.sendMessage({ type: 'syllabusSources', courseId }),
+      fetchFile: (url) => chrome.runtime.sendMessage({ type: 'fetchFile', url })
     };
   }
 
@@ -69,6 +71,8 @@ export function createStore() {
     verify: async () => ({ ok: true }),
     maybeSync: async () => ({ ok: true }),
     applyUpdate: async () => location.reload(),
+    syllabusSources: async (courseId) => ({ ok: true, html: demoSyllabus(courseId), attachment: null }),
+    fetchFile: async () => ({ ok: false, code: 'ERROR', error: 'demo' }),
     detail: async (item) => {
       await new Promise((r) => setTimeout(r, 500));
       const d = demoDetail(item, new Date());

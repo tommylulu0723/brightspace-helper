@@ -62,6 +62,8 @@ export function gradesFrom(values, final) {
       num: num ?? null,
       den: den ?? null,
       pct: num != null && den ? Math.round((num / den) * 1000) / 10 : null,
+      // 老师在成绩册里设了权重时才有：这一项加权后的得分 / 满分（占总成绩的百分点）
+      ...(v.WeightedDenominator ? { wn: v.WeightedNumerator ?? 0, wd: v.WeightedDenominator } : {}),
       date: v.ReleasedDate || v.LastModified || null,
       feedback: !!(v.Comments?.Text || v.Comments?.Html)
     });

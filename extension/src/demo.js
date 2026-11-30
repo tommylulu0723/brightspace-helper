@@ -160,3 +160,10 @@ export function demoDetail(item, now = new Date()) {
   }
   return { ...base, instructions: { html: '<p>Reply to two classmates\' posts with at least 100 words each.</p>', text: '' } };
 }
+
+// 演示模式下"课程概览"里的 syllabus（真实情况从 Brightspace 读）
+export function demoSyllabus(courseId) {
+  if (String(courseId) === '101') return '<h2>Syllabus</h2><p>Late work loses 10% per day.</p><h3>Grading</h3><table><tr><td>Labs</td><td>40%</td></tr><tr><td>Reading Quizzes</td><td>10%</td></tr><tr><td>Midterm Exam</td><td>20%</td></tr><tr><td>Final Project</td><td>30%</td></tr></table>';
+  if (String(courseId) === '102') return '<p>Grade breakdown: Problem Sets 30%, Quizzes 15%, Midterm 25%, Final Exam 30%.</p>';
+  return '';
+}

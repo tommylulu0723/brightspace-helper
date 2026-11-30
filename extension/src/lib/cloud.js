@@ -105,7 +105,7 @@ export function mergeState(local, remote) {
 }
 
 // 会云同步的设置项
-export const SYNCED_KEYS = ['hiddenCourseIds', 'addedCourseIds', 'notify', 'lang', 'customItems', 'theme'];
+export const SYNCED_KEYS = ['hiddenCourseIds', 'addedCourseIds', 'notify', 'lang', 'customItems', 'theme', 'weights'];
 
 /**
  * 设置逐项合并：每一项各自记修改时间（settingsTs），谁新用谁。

@@ -20,6 +20,7 @@ import { renderGate, resetGate } from './gate.js';
 import { openFeedback, buildDiagnostics } from './feedback.js';
 import { startTour } from './tour.js';
 import { openDetail } from './detail.js';
+import { autoReadSyllabi, courseWeighted, weightPanel } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
 import { loadLang, loadTheme, applyTheme, THEMES } from '../lang.js';
 import { translatePage, getLang, setLang } from '../lib/i18n.js';
@@ -219,7 +220,7 @@ function renderSide(ctx) {
       const g = state.data?.grades || {};
       if (cid === 'all') return null;
       const f = g[cid]?.final;
-      const p = f?.pct ?? averagePct(g[cid]?.items);
+      const p = f?.pct ?? courseWeighted(state, cid, state.syllabus).result?.pct ?? averagePct(g[cid]?.items);
       return p == null ? null : `${Math.round(p)}%`;
     }
     return ctx.items.filter((it) => (cid === 'all' || it.courseId === cid) && !isDone(it, state.overrides) && groupOf(it, ctx.now, false) !== 'unverified').length;
@@ -793,8 +794,11 @@ function renderGrades(ctx) {
 
   const courseCard = (c) => {
     const cg = g[c.id];
-    const avg = averagePct(cg?.items);
     const fin = cg?.final;
+    // 有权重（老师在成绩册里设的 / 你确认的 / 从 syllabus 读到的）就显示加权成绩
+    const w = fin ? null : courseWeighted(state, c.id, state.syllabus);
+    const wp = w?.result?.pct ?? null;
+    const avg = wp ?? averagePct(cg?.items);
     const main = fin ? (fin.pct != null ? `${fin.pct}%` : fin.displayed) : avg != null ? `${avg}%` : '—';
     const tone = gradeTone(fin?.pct ?? avg);
     const latest = cg?.items?.[0];
@@ -802,14 +806,14 @@ function renderGrades(ctx) {
       h('div', { class: 'course-card-head' }, h('span', { class: 'avatar', style: `--cc:${colors[c.id]}` }, initials(c.name)), h('span', { class: 'course-card-name' }, c.name)),
       h('div', { class: 'grade-main' },
         h('b', { class: `grade-num tone-${tone}` }, main),
-        h('span', { class: 'muted' }, fin ? '期末成绩（老师已公布）' : avg != null ? '已出分项目的得分率' : '还没有出分')),
+        h('span', { class: 'muted' }, fin ? '期末成绩（老师已公布）' : wp != null ? (w.mode === 'syllabus' ? '加权成绩（按 syllabus，待确认）' : '加权成绩') : avg != null ? '已出分项目的得分率（没算权重）' : '还没有出分')),
       h('div', { class: 'grade-bar' }, h('span', { class: `tone-bg-${tone}`, style: `width:${Math.max(0, Math.min(100, fin?.pct ?? avg ?? 0))}%` })),
       h('div', { class: 'course-card-nums' }, h('span', {}, h('b', {}, cg?.items?.length || 0), '项已出分'), latest?.date ? h('span', {}, `最近 ${shortDate(latest.date)}`) : null));
   };
 
   if (ui.course === 'all') {
     $('grTitle').textContent = '成绩';
-    $('grSubtitle').textContent = '"得分率"是把已出分项目的分数直接加总算的，没算各项权重，只作参考；以 Brightspace 成绩册为准。';
+    $('grSubtitle').textContent = '课程助手会自动找每门课的 syllabus，读出各部分的权重来算加权成绩；点一门课可以核对和修改。没读到权重的课显示的是没算权重的得分率。';
     const recent = [];
     for (const c of ctx.courses) for (const it of g[c.id]?.items || []) recent.push({ ...it, courseId: c.id });
     recent.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
@@ -831,6 +835,7 @@ function renderGrades(ctx) {
     ? `期末成绩：${cg.final.displayed || `${cg.final.pct}%`} · ${cg.items.length} 项已出分`
     : `${cg?.items?.length || 0} 项已出分${avg != null ? ` · 得分率 ${avg}%（未算权重，仅供参考）` : ''}`;
   fill(box,
+    cg?.final ? null : weightPanel({ state, store, courseId: ui.course, syllabus: state.syllabus, target: ui.target || 90, onTarget: (v) => { ui.target = v; saveUi(); render(); } }),
     h('div', { class: 'grade-actions' }, h('a', { class: 'btn', href: `${BASE_URL}/d2l/lms/grades/my_grades/main.d2l?ou=${ui.course}`, target: '_blank', rel: 'noopener' }, icon(I.external, 15), '在 Brightspace 打开成绩册')),
     cg?.items?.length
       ? h('div', { class: 'card-list' }, ...cg.items.map((it) => gradeRow({ ...it, courseId: ui.course }, colors, names, false)))
@@ -850,6 +855,8 @@ function gradeRow(it, colors, names, showCourse) {
       h('b', {}, scoreText(it)),
       it.pct != null ? h('span', { class: `chip ${tone}` }, `${it.pct}%`) : it.displayed && it.num != null ? h('span', { class: 'muted' }, it.displayed) : null));
 }
+
+let sylTimer = null;
 
 // ---------------- 其他 ----------------
 let resyncTimer = null;
@@ -908,9 +915,12 @@ async function load() {
   state = {
     data: withCustom(got.data || null, got.settings || {}), status: got.status || {}, overrides: got.overrides || {}, settings: got.settings || {},
     cloud: got.cloud || null, updates: got.updates || [], seenAt: got.seenAt || 0,
-    pendingUpdate: got.pendingUpdate || null
+    pendingUpdate: got.pendingUpdate || null, syllabus: got.syllabus || {}
   };
   render();
+  // 自动找每门课的 syllabus、读权重（读过的不会重复读）
+  clearTimeout(sylTimer);
+  sylTimer = setTimeout(() => autoReadSyllabi(store, state), 2500);
 }
 
 $('tabDeadlines').addEventListener('click', () => setView('deadlines'));

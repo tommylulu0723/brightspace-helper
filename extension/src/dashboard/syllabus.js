@@ -1,0 +1,374 @@
+// 自动找每门课的 syllabus → 读出各部分权重 → 成绩页显示加权成绩。
+// 读文件都在本机完成（PDF 用自带的 pdf.js，Word 直接解压），不上传任何内容。
+import { htmlToPlain, gradeTone } from '../lib/extras.js';
+import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor, bsWeighted } from '../lib/syllabus.js';
+import { h, icon, I, toast } from './ui.js';
+
+const RETRY_MS = { found: 30 * 86400e3, unreadable: 7 * 86400e3, notfound: 3 * 86400e3, error: 6 * 3600e3 };
+
+// ---------------- 把文件变成文字 ----------------
+const b64Bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+let pdfLib = null;
+function loadPdfJs() {
+  pdfLib ||= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = new URL('../../vendor/pdfjs/pdf.js', import.meta.url).href;
+    s.onload = () => {
+      const lib = globalThis.pdfjsLib;
+      if (!lib) return reject(new Error('pdf.js 没加载出来'));
+      lib.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs/pdf.worker.js', import.meta.url).href;
+      resolve(lib);
+    };
+    s.onerror = () => reject(new Error('pdf.js 没加载出来'));
+    document.head.append(s);
+  });
+  return pdfLib;
+}
+
+/** PDF → 按行排好的文字（同一行的表格单元格拼在一起，这样"Homework   30%"在一行里） */
+export async function pdfText(bytes, maxPages = 40) {
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true }).promise;
+  const lines = [];
+  try {
+    for (let p = 1; p <= Math.min(doc.numPages, maxPages); p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const items = tc.items.filter((it) => it.str && it.str.trim()).map((it) => ({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, hgt: it.height || 10 }));
+      items.sort((a, b) => b.y - a.y || a.x - b.x);
+      let row = [];
+      const flush = () => {
+        if (!row.length) return;
+        row.sort((a, b) => a.x - b.x);
+        let out = '';
+        let end = null;
+        for (const it of row) {
+          if (end != null && it.x - end > it.hgt * 0.18 && !out.endsWith(' ') && !it.s.startsWith(' ')) out += ' ';
+          out += it.s;
+          end = it.x + it.w;
+        }
+        lines.push(out);
+        row = [];
+      };
+      for (const it of items) {
+        if (row.length && Math.abs(row[0].y - it.y) > Math.max(2.5, it.hgt * 0.35)) flush();
+        row.push(it);
+      }
+      flush();
+      lines.push('');
+    }
+  } finally { doc.destroy(); }
+  return lines.join('\n');
+}
+
+async function inflateRaw(bytes) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** 从 zip（docx）里取出一个文件 */
+async function unzipOne(bytes, name) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return null;
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  for (let i = 0; i < count && p + 46 <= bytes.length; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true);
+    const elen = dv.getUint16(p + 30, true);
+    const clen = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const fname = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
+    if (fname === name) {
+      const ln = dv.getUint16(local + 26, true);
+      const le = dv.getUint16(local + 28, true);
+      const data = bytes.subarray(local + 30 + ln + le, local + 30 + ln + le + csize);
+      return method === 0 ? data : method === 8 ? inflateRaw(data) : null;
+    }
+    p += 46 + nlen + elen + clen;
+  }
+  return null;
+}
+
+/** Word（.docx）→ 文字；表格的一行拼成一行 */
+export async function docxText(bytes) {
+  const xml = await unzipOne(bytes, 'word/document.xml');
+  if (!xml) return '';
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml');
+  const textOf = (node) => {
+    let out = '';
+    for (const n of node.getElementsByTagName('*')) {
+      if (n.localName === 't') out += n.textContent;
+      else if (n.localName === 'tab') out += ' ';
+      else if (n.localName === 'br') out += ' ';
+    }
+    return out;
+  };
+  const lines = [];
+  const walk = (parent) => {
+    for (const n of parent.children) {
+      if (n.localName === 'p') lines.push(textOf(n));
+      else if (n.localName === 'tbl') {
+        for (const tr of n.children) {
+          if (tr.localName !== 'tr') continue;
+          lines.push([...tr.children].filter((c) => c.localName === 'tc').map((tc) => [...tc.getElementsByTagName('*')].filter((x) => x.localName === 'p').map(textOf).join(' ')).join('   '));
+        }
+      } else walk(n);
+    }
+  };
+  const body = [...doc.getElementsByTagName('*')].find((n) => n.localName === 'body');
+  if (body) walk(body);
+  return lines.join('\n');
+}
+
+/** 网页：表格的一行拼成一行，再去掉标签 */
+export function htmlText(html) {
+  return htmlToPlain(String(html || '').replace(/<\/t[dh]>\s*/gi, '   ').replace(/<\/tr>/gi, '\n'));
+}
+
+export async function fileText(file) {
+  const bytes = b64Bytes(file.b64);
+  if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return pdfText(bytes);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return docxText(bytes);
+  const text = new TextDecoder().decode(bytes.subarray(0, 2_000_000));
+  if (/<\s*(html|body|p|div|table|h\d)\b/i.test(text.slice(0, 5000)) || /html/i.test(file.contentType || '')) return htmlText(text);
+  // 二进制文件（旧版 .doc、图片…）读不了
+  return /[\x00-\x08]/.test(text.slice(0, 2000)) ? '' : text;
+}
+
+// ---------------- 找 + 读一门课的 syllabus ----------------
+/**
+ * 返回 { status: 'found' | 'unreadable' | 'notfound' | 'error', file?: { name, open }, cats?, kind?, at, code? }
+ *   unreadable = 找到了像 syllabus 的文件，但没读出权重（扫描版、外部链接、写法特殊）
+ */
+export async function readSyllabus(store, courseId, materials) {
+  const at = Date.now();
+  let file = null;       // 第一个像 syllabus 的东西，读不出权重时也告诉用户在哪
+  const tryText = (text, src) => {
+    const w = text ? parseWeights(text) : null;
+    return w ? { status: 'found', file: src, cats: w.cats, kind: w.kind, at } : null;
+  };
+  try {
+    const src = await store.syllabusSources(courseId);
+    if (src && !src.ok && src.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at };
+    if (src?.ok) {
+      if (src.attachment) {
+        const s = { name: src.attachment.name || 'Syllabus', where: 'overview' };
+        file ||= s;
+        const hit = tryText(await fileText(src.attachment).catch(() => ''), s);
+        if (hit) return hit;
+      }
+      if (src.html) {
+        const hit = tryText(htmlText(src.html), { name: '', where: 'overview' });
+        if (hit) return hit;
+      }
+    }
+    for (const c of syllabusCandidates(materials)) {
+      const s = { name: c.title || c.filename, open: c.open, where: 'content' };
+      if (c.strong) file ||= s;
+      if (!c.readable || !c.download) continue;
+      const r = await store.fetchFile(c.download);
+      if (!r?.ok) { if (r?.code === 'AUTH_REQUIRED') return { status: 'error', code: 'AUTH_REQUIRED', at }; continue; }
+      const hit = tryText(await fileText(r.file).catch(() => ''), s);
+      if (hit) return hit;
+    }
+  } catch (e) {
+    return { status: 'error', code: 'ERROR', error: e?.message || String(e), file, at };
+  }
+  return file ? { status: 'unreadable', file, at } : { status: 'notfound', at };
+}
+
+let autoRunning = false;
+/** 打开汇总页后自动跑：没读过（或该重试了）的课，一门一门读，结果存在本机 */
+export async function autoReadSyllabi(store, state, { force = null } = {}) {
+  if (autoRunning || !state.data?.courses?.length) return;
+  if (state.status?.state === 'error' && state.status.error?.code === 'AUTH_REQUIRED' && !force) return;
+  autoRunning = true;
+  try {
+    for (const c of state.data.courses) {
+      if (c.custom || String(c.id).startsWith('__')) continue;
+      const { syllabus = {} } = await store.get(['syllabus']);
+      const cur = syllabus[c.id];
+      const due = !cur || Date.now() - (cur.at || 0) > (RETRY_MS[cur.status] || RETRY_MS.error);
+      if (force ? force !== c.id : !due) continue;
+      const res = await readSyllabus(store, c.id, state.data.materials?.[c.id]);
+      // 登录过期：这一轮都别试了，也不覆盖以前读到的结果
+      if (res.code === 'AUTH_REQUIRED') { if (force) toast('需要先登录 Brightspace 才能读取 syllabus'); break; }
+      if (res.status !== 'found' && cur?.status === 'found' && !force) { res.cats = cur.cats; res.kind = cur.kind; res.file = cur.file; res.status = 'found'; }
+      const fresh = (await store.get(['syllabus'])).syllabus || {};
+      await store.set({ syllabus: { ...fresh, [c.id]: res } });
+    }
+  } finally { autoRunning = false; }
+}
+
+// ---------------- 算这门课的加权成绩 ----------------
+/**
+ * 返回 { result, mode, cats, assign, confirmed, syl }
+ *   mode: 'manual'（你确认 / 改过的权重）| 'bs'（Brightspace 成绩册自带权重）| 'syllabus'（自动读到、待确认）| null
+ */
+export function courseWeighted(state, courseId, syllabus = {}) {
+  const items = state.data?.grades?.[courseId]?.items || [];
+  const saved = state.settings?.weights?.[courseId];
+  const syl = syllabus[courseId] || null;
+  if (saved?.cats?.length) return { mode: 'manual', cats: saved.cats, assign: saved.assign || {}, confirmed: true, syl, result: weightedGrade(saved.cats, items, saved.assign || {}) };
+  const bs = bsWeighted(items);
+  if (bs) return { mode: 'bs', cats: null, assign: {}, confirmed: true, syl, result: bs };
+  if (syl?.status === 'found' && syl.cats?.length) return { mode: 'syllabus', cats: syl.cats, assign: {}, confirmed: false, syl, result: weightedGrade(syl.cats, items) };
+  return { mode: null, cats: null, assign: {}, confirmed: false, syl, result: null };
+}
+
+const pct = (v) => (v == null ? '—' : `${v}%`);
+
+/** 成绩页（单门课）顶部的"加权成绩"面板 */
+export function weightPanel({ state, store, courseId, syllabus, target, onTarget }) {
+  const w = courseWeighted(state, courseId, syllabus);
+  const items = state.data?.grades?.[courseId]?.items || [];
+  const syl = w.syl;
+  const edit = () => weightsDialog({ state, store, courseId, cats: w.cats || [], assign: w.assign, items, fromSyllabus: w.mode === 'syllabus' });
+  const reread = async (e) => {
+    e.currentTarget.disabled = true;
+    toast('正在重新读取 syllabus…');
+    await autoReadSyllabi(store, state, { force: courseId });
+  };
+  const source = syl?.file?.name || syl?.file?.where
+    ? h('span', { class: 'muted small wp-src' }, h('span', {}, '来源：'),
+      syl.file.open ? h('a', { href: syl.file.open, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, syl.file.name)
+        : syl.file.name ? h('span', { 'data-no-tr': '' }, syl.file.name) : null,
+      syl.file.where === 'overview' ? (syl.file.name ? '（课程概览）' : '课程概览') : null)
+    : null;
+  const tools = h('div', { class: 'wp-tools' },
+    h('button', { type: 'button', class: `btn small${w.mode === 'syllabus' ? ' primary' : ''}`, onClick: edit }, w.mode === 'syllabus' ? '确认 / 修改权重' : w.cats ? '修改权重' : '手动填写权重'),
+    h('button', { type: 'button', class: 'btn small ghost', onClick: reread }, icon(I.refresh, 14), '重新读取 syllabus'));
+
+  if (!w.result) {
+    const why = !syl ? '正在找这门课的 syllabus…'
+      : syl.status === 'unreadable' ? '找到了 syllabus，但没能从里面读出各部分的百分比（可能是扫描版、外部链接，或者写法比较特殊）。可以打开看一眼，手动填一次。'
+        : syl.status === 'error' ? '读取 syllabus 时出错了，稍后会自动重试。'
+          : '没在这门课的 Brightspace 里找到 syllabus（老师可能是用邮件或别的网站发的）。可以手动填一次各部分的权重。';
+    return h('section', { class: 'weight-panel empty-wp' },
+      h('div', { class: 'wp-head' }, h('div', {}, h('h2', {}, '加权成绩'), h('p', { class: 'muted' }, why), source), tools));
+  }
+
+  const r = w.result;
+  const tone = gradeTone(r.pct);
+  const label = w.mode === 'manual' ? '按你确认的权重计算' : w.mode === 'bs' ? '按 Brightspace 成绩册里老师设的权重计算' : '按 syllabus 里的权重估算';
+  const need = r.pct == null ? null : neededFor(r, target);
+  const remaining = Math.round((r.totalWeight - r.coverage) * 10) / 10;
+  const input = h('input', { type: 'number', min: '0', max: '100', step: '1', value: String(target), 'aria-label': '目标成绩（%）' });
+  input.addEventListener('change', () => { const v = Number(input.value); if (v > 0 && v <= 100) onTarget(v); });
+  const needText = need == null ? null
+    : need <= 0 ? '剩下的部分不管拿多少分都能达到。'
+      : need > 100 ? `剩下的部分要平均拿到 ${need}%，已经超过满分，达不到了。`
+        : `剩下的部分（占总成绩 ${remaining}%）要平均拿到 ${need}%。`;
+
+  return h('section', { class: 'weight-panel' },
+    h('div', { class: 'wp-head' },
+      h('div', { class: 'wp-main' },
+        h('h2', {}, '加权成绩', w.mode === 'syllabus' ? h('span', { class: 'chip warn' }, '待确认') : null),
+        h('b', { class: `grade-num tone-${tone}` }, pct(r.pct)),
+        h('p', { class: 'muted' }, r.pct == null ? '权重读到了，但还没有能算进去的成绩。' : `${label} · 已出分的部分占总成绩 ${r.coverage}%`),
+        source),
+      tools),
+    w.mode === 'syllabus' ? h('p', { class: 'wp-note' }, '这些权重是自动从 syllabus 里读出来的，可能读错或归错类。核对一下，点"确认 / 修改权重"后就一直按这个算。') : null,
+    r.cats ? h('div', { class: 'wp-cats' }, ...r.cats.map((c) => h('div', { class: `wp-cat${c.pct == null ? ' pending' : ''}` },
+      h('span', { class: 'wp-name', 'data-no-tr': '' }, c.name),
+      h('span', { class: 'wp-weight' }, `${c.weight}%`),
+      h('span', { class: 'wp-bar' }, h('span', { class: `tone-bg-${gradeTone(c.pct)}`, style: `width:${Math.max(0, Math.min(100, c.pct ?? 0))}%` })),
+      h('span', { class: 'wp-score' }, c.pct == null ? '还没出分' : `${c.pct}%`),
+      h('span', { class: 'muted small wp-n' }, c.n ? `${c.n} 项` : '')))) : null,
+    r.unassigned ? h('p', { class: 'wp-note warn' }, `有 ${r.unassigned} 项成绩没能归到任何一类，没算进去。点"${w.mode === 'syllabus' ? '确认 / 修改权重' : '修改权重'}"可以手动归类。`) : null,
+    r.cats && Math.abs(r.totalWeight - 100) > 0.6 ? h('p', { class: 'wp-note warn' }, `各部分权重加起来是 ${r.totalWeight}%，不是 100%，请检查一下。`) : null,
+    r.pct != null && need != null ? h('div', { class: 'wp-target' }, h('label', {}, '目标总成绩', input, '%'), h('span', {}, needText)) : null,
+    h('p', { class: 'muted small' }, '只是估算：去掉最低分、加分、出勤等特殊规则没有算进去，最终成绩以老师公布的为准。'));
+}
+
+// ---------------- 确认 / 修改权重 ----------------
+function weightsDialog({ state, store, courseId, cats, assign, items, fromSyllabus }) {
+  const rows = (cats.length ? cats : [{ name: '', weight: '' }, { name: '', weight: '' }]).map((c) => ({ name: c.name, weight: c.weight }));
+  const picked = { ...assign };
+  const list = h('div', { class: 'wd-rows' });
+  const sum = h('span', { class: 'wd-sum' });
+  const itemsBox = h('div', { class: 'wd-items' });
+  const graded = items.filter((it) => it.num != null && it.den);
+
+  const paintItems = () => {
+    const names = rows.map((r) => r.name.trim());
+    const guess = matchItems(rows.map((r) => ({ name: r.name, weight: Number(r.weight) || 0 })), graded);
+    itemsBox.replaceChildren(...(graded.length ? graded.map((it) => {
+      const cur = it.id in picked ? picked[it.id] : guess[it.id] ?? '';
+      const sel = h('select', { 'aria-label': `归类：${it.name}` },
+        h('option', { value: '' }, '（自动）没猜出来'),
+        ...names.map((n, i) => h('option', { value: String(i), 'data-no-tr': '' }, n || `类别 ${i + 1}`)),
+        h('option', { value: '-1' }, '不计入'));
+      sel.value = String(cur);
+      sel.addEventListener('change', () => { if (sel.value === '') delete picked[it.id]; else picked[it.id] = Number(sel.value); });
+      return h('label', { class: 'wd-item' }, h('span', { 'data-no-tr': '' }, it.name), sel);
+    }) : [h('p', { class: 'muted small' }, '这门课还没有出分的项目，出分后会自动归类。')]));
+  };
+  const paintSum = () => {
+    const t = Math.round(rows.reduce((a, r) => a + (Number(r.weight) || 0), 0) * 10) / 10;
+    sum.textContent = `合计 ${t}%`;
+    sum.classList.toggle('bad', Math.abs(t - 100) > 0.6);
+  };
+  const paintRows = () => {
+    list.replaceChildren(...rows.map((r, i) => {
+      const name = h('input', { type: 'text', value: r.name, placeholder: '例如 Homework', maxlength: '60', 'aria-label': '类别名称' });
+      const weight = h('input', { type: 'number', value: String(r.weight), min: '0', max: '100', step: '0.5', placeholder: '%', 'aria-label': '权重（%）' });
+      name.addEventListener('input', () => { r.name = name.value; });
+      name.addEventListener('change', paintItems);
+      weight.addEventListener('input', () => { r.weight = weight.value; paintSum(); });
+      return h('div', { class: 'wd-row' }, name, weight, h('span', {}, '%'),
+        h('button', { type: 'button', class: 'btn ghost icon small', title: '删除这一类', 'aria-label': '删除这一类', onClick: () => {
+          rows.splice(i, 1);
+          for (const k of Object.keys(picked)) { if (picked[k] === i) delete picked[k]; else if (picked[k] > i) picked[k]--; }
+          paintRows(); paintItems(); paintSum();
+        } }, icon(I.x, 14)));
+    }));
+  };
+  paintRows(); paintItems(); paintSum();
+
+  const saved = !!state.settings?.weights?.[courseId];
+  const dlg = h('dialog', { class: 'dialog wide' },
+    h('form', { class: 'custom-form wd', onSubmit: async (e) => {
+      e.preventDefault();
+      const out = rows.map((r) => ({ name: r.name.trim().slice(0, 60), weight: Math.round((Number(r.weight) || 0) * 100) / 100 }));
+      // 空行直接去掉；归类的下标跟着挪
+      const keep = out.map((c) => c.name && c.weight > 0);
+      if (!keep.some(Boolean)) { toast('至少填一类（名称 + 权重）'); return; }
+      const remap = []; let k = 0;
+      keep.forEach((ok, i) => { remap[i] = ok ? k++ : null; });
+      const a = {};
+      for (const [id, idx] of Object.entries(picked)) { if (idx === -1) a[id] = -1; else if (remap[idx] != null) a[id] = remap[idx]; }
+      const { settings = {} } = await store.get(['settings']);
+      await store.setSettings({ weights: { ...(settings.weights || {}), [courseId]: { cats: out.filter((_, i) => keep[i]), assign: a, at: Date.now() } } });
+      dlg.close();
+      toast('权重已保存，之后一直按这个算');
+    } },
+    h('h2', {}, fromSyllabus ? '确认 syllabus 里的权重' : '各部分权重'),
+    h('p', { class: 'muted hint' }, fromSyllabus ? '这是自动从 syllabus 读出来的，对照 syllabus 核对一下，不对的地方直接改。' : '按 syllabus 里写的填，比如 Homework 30%、Midterm 30%、Final 40%。'),
+    list,
+    h('div', { class: 'wd-add' }, h('button', { type: 'button', class: 'btn small', onClick: () => { rows.push({ name: '', weight: '' }); paintRows(); paintItems(); } }, icon(I.plus || I.check, 14), '加一类'), sum),
+    h('h3', {}, '每项成绩算在哪一类'),
+    itemsBox,
+    h('div', { class: 'dialog-actions' },
+      saved ? h('button', { type: 'button', class: 'btn danger left', onClick: async () => {
+        const { settings = {} } = await store.get(['settings']);
+        const next = { ...(settings.weights || {}) };
+        delete next[courseId];
+        await store.setSettings({ weights: next });
+        dlg.close();
+        toast('已恢复成自动读取的权重');
+      } }, '恢复自动') : null,
+      h('button', { type: 'button', class: 'btn', onClick: () => dlg.close() }, '取消'),
+      h('button', { type: 'submit', class: 'btn primary' }, '保存'))));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}

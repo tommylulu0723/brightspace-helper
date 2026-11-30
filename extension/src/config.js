@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.9.0',
+    d: '2026-11-29',
+    items: [
+      '成绩页现在会自动找每门课的 syllabus，读出各部分占多少（比如 Homework 30%、Midterm 30%），算出你当前的加权成绩',
+      '可以填一个目标总成绩，看剩下的部分平均要拿多少分',
+      '自动读到的权重会标"待确认"，点开核对或修改一次，之后一直按这个算；没读到的课也可以手动填'
+    ],
+    en: [
+      'The Grades page now finds each course\'s syllabus automatically, reads the grade breakdown (e.g. Homework 30%, Midterm 30%) and shows your current weighted grade',
+      'Set a target grade to see what you need to average on the remaining work',
+      'Automatically read weights are marked "Unconfirmed" — check or edit them once and they stick; you can also enter weights by hand'
+    ]
+  },
+  {
     v: '1.8.3',
     d: '2026-10-27',
     items: [

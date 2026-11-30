@@ -1,5 +1,5 @@
 // 后台：每 30 分钟同步一次；更新图标角标；到期提醒、每日计划、课件 / 公告 / 成绩 / 截止时间变动提醒。
-import { BASE_URL, createClient, AuthRequiredError } from './lib/api.js';
+import { BASE_URL, createClient, AuthRequiredError, LOGIN_URL_RE } from './lib/api.js';
 import { runSync } from './lib/sync.js';
 import { badgeCount, isDone, formatDue } from './lib/format.js';
 import { cloud, CloudError, compactSnapshot, mergeState, publicSettings } from './lib/cloud.js';
@@ -109,6 +109,49 @@ async function brightspaceTab() {
       () => { helperTab = null; chrome.storage.local.set({ autoLoginFailedAt: Date.now() }); });
   }
   return (await helperTab.promise).id;
+}
+
+// 读一个 Brightspace 文件的内容（读 syllabus 用），返回 base64。只读、最多 20MB。
+const MAX_FILE = 20 * 1024 * 1024;
+function toB64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const dispositionName = (h) => { const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(h || ''); try { return m ? decodeURIComponent(m[1]) : ''; } catch { return m ? m[1] : ''; } };
+async function fetchBinary(url) {
+  let direct = null;
+  try {
+    const r = await fetch(url, { credentials: 'include', cache: 'no-store' });
+    if (r.ok && !LOGIN_URL_RE.test(r.url)) {
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength > MAX_FILE) throw new Error('文件太大');
+      direct = { b64: toB64(buf), contentType: r.headers.get('content-type') || '', name: dispositionName(r.headers.get('content-disposition')), size: buf.byteLength };
+    } else if (r.status === 403 || r.status === 404) throw new Error(`Brightspace 返回 ${r.status}`);
+  } catch (e) { if (/文件太大|返回 40/.test(e.message)) throw e; }
+  if (direct) return direct;
+  // 后台带不上登录状态：借 Brightspace 标签页读
+  const tabId = await brightspaceTab();
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: async (u, max) => {
+      const r = await fetch(u, { credentials: 'include' });
+      if (!r.ok) return { error: `Brightspace 返回 ${r.status}` };
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength > max) return { error: '文件太大' };
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return { b64: btoa(bin), contentType: r.headers.get('content-type') || '', url: r.url, size: buf.byteLength, disp: r.headers.get('content-disposition') || '' };
+    },
+    args: [url, MAX_FILE]
+  });
+  const out = res?.result;
+  if (!out) throw new Error('标签页请求失败');
+  if (out.error) throw new Error(out.error);
+  if (LOGIN_URL_RE.test(out.url || '')) throw new AuthRequiredError();
+  return { b64: out.b64, contentType: out.contentType, name: dispositionName(out.disp), size: out.size };
 }
 
 // 备用请求方式：后台请求带不上登录态时，借一个 Brightspace 标签页去请求（没开着就在后台自动开一个）
@@ -795,6 +838,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) });
       }
     })();
+    return true;
+  }
+  if (msg && msg.type === 'syllabusSources' && msg.courseId) {
+    // 课程概览里的说明文字和附件（syllabus 常放在这里）
+    (async () => {
+      try {
+        const client = createClient({ fallbackFetcher: tabFetcher });
+        const out = await withHelperScope(async () => {
+          await client.init();
+          let ov = null;
+          try { ov = await client.overview(msg.courseId); } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; }
+          let attachment = null;
+          if (ov?.HasAttachment) { try { attachment = await fetchBinary(client.overviewAttachmentUrl(msg.courseId)); } catch (e) { if (e?.code === 'AUTH_REQUIRED') throw e; } }
+          return { html: ov?.Description?.Html || ov?.Description?.Text || '', attachment };
+        });
+        sendResponse({ ok: true, ...out });
+      } catch (e) {
+        sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) });
+      }
+    })();
+    return true;
+  }
+  if (msg && msg.type === 'fetchFile' && typeof msg.url === 'string' && msg.url.startsWith(`${BASE_URL}/`)) {
+    withHelperScope(() => fetchBinary(msg.url))
+      .then((file) => sendResponse({ ok: true, file }))
+      .catch((e) => sendResponse({ ok: false, code: e?.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'ERROR', error: e?.message || String(e) }));
     return true;
   }
   if (msg && msg.type === 'openDashboard') {
