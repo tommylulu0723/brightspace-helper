@@ -858,14 +858,14 @@ function gpaPanel(ctx) {
   const rows = list.map((c) => {
     const fin = g[c.id]?.final;
     const pct = fin?.pct ?? courseWeighted(state, c.id, state.syllabus).result?.pct ?? averagePct(g[c.id]?.items);
-    return { id: c.id, pct: pct ?? null, displayed: fin?.displayed, credits: cfg.credits?.[c.id] ?? state.syllabus?.[c.id]?.credits ?? 4 };
+    return { id: c.id, pct: pct ?? null, displayed: fin?.displayed, credits: cfg.credits?.[c.id] ?? state.syllabus?.[c.id]?.credits ?? 4, off: !!cfg.exclude?.[c.id] };
   });
   const r = computeGpa(rows, cfg.prior);
   if (!r.rows.some((x) => x.letter)) return null;
   const save = async (patch) => {
     const { settings = {} } = await store.get(['settings']);
     const cur = settings.gpa || {};
-    await store.setSettings({ gpa: { ...cur, ...patch, credits: { ...(cur.credits || {}), ...(patch.credits || {}) } } });
+    await store.setSettings({ gpa: { ...cur, ...patch, credits: { ...(cur.credits || {}), ...(patch.credits || {}) }, exclude: { ...(cur.exclude || {}), ...(patch.exclude || {}) } } });
   };
   const num = (value, attrs, onSave) => {
     const el = h('input', { type: 'number', value: value == null ? '' : String(value), ...attrs });
@@ -873,6 +873,14 @@ function gpaPanel(ctx) {
     return el;
   };
   const fmt = (v) => (v == null ? '—' : v.toFixed(2));
+  // 每门课默认计入，可以选不计入（Pass/Fail 的课、不想算的课）
+  const incSelect = (c, row, x) => {
+    if (!x.letter) return h('span', { class: 'gpa-inc muted' }, '还没成绩');
+    const sel = h('select', { class: `cat-pick gpa-inc${row.off ? ' none' : ''}`, 'aria-label': `算进 GPA：${c.name}` }, h('option', { value: '1' }, '计入'), h('option', { value: '0' }, '不计入'));
+    sel.value = row.off ? '0' : '1';
+    sel.addEventListener('change', () => save({ exclude: { [c.id]: sel.value === '0' } }));
+    return sel;
+  };
   const open = ui.gpaOpen !== false;
   return h('section', { class: 'gpa-panel' },
     h('div', { class: 'gpa-head' },
@@ -885,11 +893,12 @@ function gpaPanel(ctx) {
         h('label', {}, '已修学分', num(cfg.prior?.credits, { min: '0', max: '300', step: '1', placeholder: '32' }, (v) => save({ prior: { ...(cfg.prior || {}), credits: v } }))))),
     h('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(open), onClick: () => { ui.gpaOpen = !open; saveUi(); render(); } }, open ? '收起每门课的明细' : '看每门课的明细、改学分'),
     open ? h('div', { class: 'gpa-rows' },
-      h('div', { class: 'gpa-row gpa-th' }, h('span', { class: 'gpa-name' }, '课程名'), h('span', {}, '目前成绩'), h('span', {}, '等级'), h('span', {}, '绩点'), h('span', {}, '学分')),
+      h('div', { class: 'gpa-row gpa-th' }, h('span', { class: 'gpa-name' }, '课程名'), h('span', { class: 'gpa-inc' }, '算进 GPA'), h('span', {}, '目前成绩'), h('span', {}, '等级'), h('span', {}, '绩点'), h('span', {}, '学分')),
       ...list.map((c, i) => {
         const x = r.rows[i];
         return h('div', { class: `gpa-row${x.counted ? '' : ' off'}` },
           h('span', { class: 'gpa-name', 'data-no-tr': '' }, c.name),
+          incSelect(c, rows[i], x),
           h('span', {}, rows[i].pct == null ? '—' : `${rows[i].pct}%`),
           h('span', {}, h('b', {}, x.letter || '—')),
           h('span', {}, x.points == null ? '—' : x.points.toFixed(2)),
@@ -968,6 +977,7 @@ function openSettings(sectionId) {
 }
 
 async function load() {
+  $('brandVer').textContent = /^\d/.test(store.version()) ? `v${store.version()}` : store.version();
   const got = await store.get(KEYS);
   state = {
     data: withCustom(got.data || null, got.settings || {}), status: got.status || {}, overrides: got.overrides || {}, settings: got.settings || {},

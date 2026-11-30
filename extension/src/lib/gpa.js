@@ -22,7 +22,7 @@ export function letterPoints(displayed) {
 }
 
 /**
- * rows: [{ id, pct, displayed, credits }]（credits 为 0 = 不计入）
+ * rows: [{ id, pct, displayed, credits, off }]（off 或 credits 为 0 = 不计入）
  * prior: { gpa, credits }（以前学期的，可选）
  * 返回 { rows: [{ id, letter, points, credits, counted }], term, termCredits, cumulative, totalCredits }
  */
@@ -31,7 +31,7 @@ export function computeGpa(rows, prior = null) {
   const out = rows.map((r) => {
     const g = letterPoints(r.displayed) || letterFor(r.pct);
     const credits = Number.isFinite(Number(r.credits)) && Number(r.credits) >= 0 ? Number(r.credits) : 4;
-    const counted = !!g && credits > 0;
+    const counted = !!g && credits > 0 && !r.off;
     if (counted) { q += g.points * credits; c += credits; }
     return { id: r.id, letter: g?.letter || null, points: g?.points ?? null, credits, counted };
   });

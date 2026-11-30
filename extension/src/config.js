@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.10.4',
+    d: '2026-11-30',
+    items: [
+      '预估 GPA 里每门课可以选"计入 / 不计入"（默认计入）',
+      '左上角标题旁边显示当前版本号'
+    ],
+    en: [
+      'Each course in the GPA estimate can be set to count or not (counts by default)',
+      'The current version number is shown next to the title'
+    ]
+  },
+  {
     v: '1.10.1',
     d: '2026-11-30',
     items: [

@@ -29,6 +29,9 @@ test('按学分加权；没成绩和 0 学分的不算；老师公布的字母�
   assert.deepEqual(g.rows.map((r) => r.counted), [true, true, true, false, false]);
   assert.equal(g.cumulative, g.term);
   assert.equal(computeGpa([{ id: 'x', pct: 80 }]).rows[0].credits, 4, '默认 4 学分');
+  const off = computeGpa([{ id: 'a', pct: 95, credits: 4 }, { id: 'b', pct: 60, credits: 4, off: true }]);
+  assert.equal(off.term, 4, '选了"不计入"的课不算');
+  assert.equal(off.termCredits, 4);
 });
 
 test('加上以前学期的 GPA 算累计', () => {
