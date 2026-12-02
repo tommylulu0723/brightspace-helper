@@ -17,7 +17,7 @@ async function loadInfo(server) {
 
 function card(...children) {
   return h('div', { class: 'gate-card' },
-    h('div', { class: 'gate-brand' }, h('span', { class: 'logo' }, icon(I.book, 18)), h('strong', {}, '课程助手')),
+    h('div', { class: 'gate-brand' }, h('span', { class: 'logo' }, icon(I.logo, 18)), h('strong', {}, '课程助手')),
     ...children);
 }
 
