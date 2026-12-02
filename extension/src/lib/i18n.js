@@ -78,7 +78,7 @@ const D = [
   ['。可以提前看看"之后"的作业，或者休息一下。', '. Get ahead on "Later" items, or take a break.'],
   ['这几天没有要赶的', 'Nothing urgent these days'], ['件待办', 'to do'],
   ['截止前 3 天开始出现，考试提前 7 天；越急、越重要的越靠前（考试 > 作业 > 讨论）。', 'Items appear 3 days before they\'re due (exams 7 days); the more urgent and important, the higher (exam > assignment > discussion).'],
-  ['还有 {} 件，全部展开', 'Show {} more'], ['标记完成：{}', 'Mark done: {}'], ['标记完成', 'Mark done'],
+  ['还有 {} 件，全部展开', 'Show {} more'], ['还有 {} 件，在完整汇总里', '{} more in the dashboard'], ['标记完成：{}', 'Mark done: {}'], ['标记完成', 'Mark done'],
 
   // ---------- 弹窗 popup ----------
   ['立即同步', 'Sync now'], ['打开完整汇总', 'Open dashboard'], ['已同步 · {}', 'Synced · {}'], ['同步失败：{}', 'Sync failed: {}'],

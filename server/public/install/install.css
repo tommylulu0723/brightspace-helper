@@ -1,7 +1,7 @@
 body { background: radial-gradient(900px 480px at 50% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%), var(--bg); min-height: 100vh; }
 .wrap { max-width: 720px; margin: 0 auto; padding: 40px 16px 48px; }
 .top { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
-.top .logo { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #7A1FB8, #57068C); display: grid; place-items: center; flex: none; box-shadow: 0 8px 18px -8px rgba(87, 6, 140, .6); }
+.top .logo { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #8B5CF6, #4F46E5); display: grid; place-items: center; flex: none; box-shadow: 0 8px 18px -8px rgba(87, 6, 140, .6); }
 .top div:nth-child(2) { display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .top strong { font-size: 24px; letter-spacing: -.01em; }
 .top span { color: var(--muted); font-size: 14px; }

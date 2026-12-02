@@ -119,7 +119,23 @@ async function render() {
             h('span', { class: `chip ${tone}` }, it.reason ? it.reason.text : formatDue(it.due, now))));
       })
     );
+    fitList(list, plan.length ? plan.length : items.filter((it) => Date.parse(it.due) >= now.getTime()).length);
   }
+}
+
+// 弹窗最高 600px：放不下就少显示几项（底下注明还有几件），保证一页看完、不出滚动条
+const POPUP_MAX = 590;
+function fitList(list, total) {
+  let more = null;
+  const rows = () => [...list.children].filter((li) => li !== more);
+  const note = () => {
+    const left = total - rows().length;
+    if (left <= 0) { more?.remove(); more = null; return; }
+    if (!more) { more = h('li', { class: 'more' }); list.append(more); }
+    more.textContent = `还有 ${left} 件，在完整汇总里`;
+  };
+  note();
+  while (document.body.offsetHeight > POPUP_MAX && rows().length > 1) { rows().pop().remove(); note(); }
 }
 
 $('syncBtn').addEventListener('click', async () => {

@@ -145,7 +145,7 @@ a { color: var(--accent-text); }
 .course-tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cc); flex: none; }
 
 .logo {
-  width: 30px; height: 30px; border-radius: 9px; background: #57068C;
+  width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #8B5CF6, #4F46E5);
   display: inline-flex; align-items: center; justify-content: center; flex: none;
 }
 
