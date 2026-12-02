@@ -27,36 +27,7 @@
   color-scheme: light;
 }
 
-/* 深色：跟随系统；也可以手动选（html 上的 data-theme="light" / "dark"） */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #111013;
-    --surface: #1A191D;
-    --surface-2: #201F24;
-    --sunken: #0C0B0E;
-    --border: #2E2C33;
-    --border-soft: #26242A;
-    --ink: #EEECF1;
-    --ink-2: #CFCBD6;
-    --muted: #9C97A5;
-    --accent: #B98CEB;
-    --accent-hover: #C9A5F0;
-    --accent-ink: #160A22;
-    --accent-soft: #2A1E38;
-    --accent-text: #C9A5F0;
-    --warn: #F0B06A;
-    --warn-soft: #33240F;
-    --danger: #F49A90;
-    --danger-soft: #3A1A18;
-    --ok: #74D3C2;
-    --ok-soft: #12302B;
-    --neutral-soft: #26242A;
-    --neutral-ink: #D3CFDA;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -10px rgba(0, 0, 0, 0.6);
-    color-scheme: dark;
-  }
-}
+/* 主题：html 上的 data-theme（light / dark / sakura / ocean / midnight），默认浅色 */
 :root[data-theme="dark"] {
     --bg: #111013;
     --surface: #1A191D;
@@ -85,6 +56,78 @@
     color-scheme: dark;
   }
 
+/* 樱花：粉白底，玫红主色 */
+:root[data-theme="sakura"] {
+  --bg: #FBF2F5;
+  --surface: #FFFFFF;
+  --surface-2: #FDF8FA;
+  --sunken: #F6E7EC;
+  --border: #EFD9E0;
+  --border-soft: #F6E8EC;
+  --ink: #2B1A21;
+  --ink-2: #4D3742;
+  --muted: #78626C;
+  --accent: #BE185D;
+  --accent-hover: #9D174D;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #FCE7F0;
+  --accent-text: #A3154F;
+  --neutral-soft: #F6E9ED;
+  --neutral-ink: #4D3742;
+  --shadow-sm: 0 1px 2px rgba(80, 20, 45, 0.06);
+  --shadow-md: 0 1px 2px rgba(80, 20, 45, 0.05), 0 6px 20px -8px rgba(80, 20, 45, 0.16);
+}
+
+/* 海盐：冷灰蓝底，蓝色主色 */
+:root[data-theme="ocean"] {
+  --bg: #EEF4F8;
+  --surface: #FFFFFF;
+  --surface-2: #F6FAFC;
+  --sunken: #E2EBF1;
+  --border: #D5E0E8;
+  --border-soft: #E4ECF2;
+  --ink: #102030;
+  --ink-2: #2E4254;
+  --muted: #586A7A;
+  --accent: #0B62B8;
+  --accent-hover: #094F96;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #E0EEFB;
+  --accent-text: #0A569F;
+  --neutral-soft: #E6EEF3;
+  --neutral-ink: #33485A;
+  --shadow-sm: 0 1px 2px rgba(16, 40, 64, 0.06);
+  --shadow-md: 0 1px 2px rgba(16, 40, 64, 0.05), 0 6px 20px -8px rgba(16, 40, 64, 0.16);
+}
+
+/* 极夜：深海军蓝底，天蓝主色 */
+:root[data-theme="midnight"] {
+  --bg: #0A1120;
+  --surface: #111B2E;
+  --surface-2: #16223A;
+  --sunken: #060B16;
+  --border: #25344F;
+  --border-soft: #1B2842;
+  --ink: #E8EEF9;
+  --ink-2: #C6D1E4;
+  --muted: #8FA0BC;
+  --accent: #6CB6FF;
+  --accent-hover: #8CC6FF;
+  --accent-ink: #06101F;
+  --accent-soft: #14294A;
+  --accent-text: #8CC6FF;
+  --warn: #F0B06A;
+  --warn-soft: #33260F;
+  --danger: #F49A90;
+  --danger-soft: #3A1A1E;
+  --ok: #74D3C2;
+  --ok-soft: #0F302F;
+  --neutral-soft: #1B2842;
+  --neutral-ink: #CFD9EA;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -10px rgba(0, 0, 0, 0.65);
+  color-scheme: dark;
+}
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

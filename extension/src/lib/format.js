@@ -9,11 +9,16 @@ export const COURSE_COLORS = ['#7C3AED', '#2563EB', '#EA580C', '#0D9488', '#CA8A
 
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-export function courseColorMap(courses) {
+// 可以自己给课程挑的颜色（前 8 个就是自动分配用的那几个）
+export const COURSE_PALETTE = [...COURSE_COLORS, '#DC2626', '#4F46E5', '#059669', '#9333EA', '#C2410C', '#64748B'];
+
+/** custom: 设置里自己挑的颜色 { 课程id: '#RRGGBB' }，没挑的按名字顺序自动分配 */
+export function courseColorMap(courses, custom = {}) {
   const map = {};
   [...courses]
     .sort((a, b) => a.name.localeCompare(b.name))
     .forEach((c, i) => { map[c.id] = COURSE_COLORS[i % COURSE_COLORS.length]; });
+  for (const [id, c] of Object.entries(custom || {})) if (/^#[0-9a-fA-F]{6}$/.test(c || '')) map[id] = c;
   return map;
 }
 

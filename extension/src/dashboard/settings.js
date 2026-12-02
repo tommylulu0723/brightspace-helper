@@ -1,11 +1,12 @@
 // 设置页：课程管理、通知、账号（登录 / 注册，可选）、诊断、更新日志。
 // 每一块只在它自己的数据变了才重画，避免正在输入的内容被清掉。
 import { MINE } from '../lib/custom.js';
-import { h, fill, add, icon, I, toast, confirmDialog, initials } from './ui.js';
+import { h, fill, add, icon, I, toast, confirmDialog, initials, themeSwatch } from './ui.js';
 import { cloud, normalizeServer } from '../lib/cloud.js';
 import { DEFAULT_SERVER, VERSION_NOTES, REQUIRE_LOGIN } from '../config.js';
 import { getLang } from '../lib/i18n.js';
-import { courseColorMap } from '../lib/format.js';
+import { courseColorMap, COURSE_PALETTE } from '../lib/format.js';
+import { applyTheme, normTheme, THEMES, THEME_NAME } from '../lang.js';
 
 const sections = {};
 const lastKey = {};
@@ -244,7 +245,8 @@ function renderCourses(body, ctx) {
   const mineCount = (s.customItems || []).filter((x) => !x.courseId || x.courseId === MINE || !all.some((c) => c.id === x.courseId)).length;
   if (mineCount && !all.some((c) => c.id === MINE)) all = [...all, { id: MINE, name: '我的事项', code: '', auto: true, current: true, mine: true }];
   if (!all.length) { fill(body, h('p', { class: 'hint' }, '第一次同步后这里会列出你在 Brightspace 上的所有课程。')); return; }
-  const colors = courseColorMap(d?.courses || []);
+  const colors = courseColorMap(d?.courses || [], s.courseColors);
+  let pickFor = null; // 正在给哪门课选颜色
   const isOn = (c) => !hidden.has(c.id) && (c.auto || added.has(c.id));
   const q = h('input', { type: 'search', placeholder: '搜索课程名或课号…', class: 'mini-search', 'aria-label': '搜索课程' });
   const listBox = h('div', { class: 'course-manage' });
@@ -256,8 +258,18 @@ function renderCourses(body, ctx) {
       h('div', { class: 'cm-label' }, `${label} · ${list.length}`),
       ...list.map((c) => {
         const on = isOn(c);
-        return h('div', { class: 'cm-row' },
-          h('span', { class: 'avatar', style: `--cc:${colors[c.id] || '#8a8494'}` }, initials(c.name)),
+        const cc = colors[c.id] || '#8a8494';
+        const setColor = async (v) => {
+          const next = { ...(s.courseColors || {}) };
+          if (v) next[c.id] = v; else delete next[c.id];
+          await ctx.store.setSettings({ courseColors: next });
+        };
+        const picker = on && pickFor === c.id ? h('div', { class: 'cm-colors', role: 'group', 'aria-label': `颜色：${c.name}` },
+          ...COURSE_PALETTE.map((v) => h('button', { type: 'button', class: 'cm-color', style: `--cc:${v}`, 'aria-pressed': String(v.toLowerCase() === cc.toLowerCase()), 'aria-label': v, title: v, onClick: () => setColor(v) })),
+          s.courseColors?.[c.id] ? h('button', { type: 'button', class: 'link-btn', onClick: () => setColor(null) }, '恢复自动') : null) : null;
+        return h('div', { class: `cm-row${picker ? ' picking' : ''}` },
+          on ? h('button', { type: 'button', class: 'avatar avatar-btn', style: `--cc:${cc}`, title: '换个颜色', 'aria-label': `换颜色：${c.name}`, 'aria-expanded': String(!!picker), onClick: () => { pickFor = pickFor === c.id ? null : c.id; draw(); } }, initials(c.name))
+            : h('span', { class: 'avatar', style: `--cc:${cc}` }, initials(c.name)),
           h('div', { class: 'cm-main' },
             h('span', { class: 'cm-name' }, c.name),
             h('span', { class: 'muted' }, [c.code, termLabel(c), c.auto ? '自动识别为本学期' : added.has(c.id) ? '你手动添加的' : ''].filter(Boolean).join(' · '))),
@@ -268,13 +280,14 @@ function renderCourses(body, ctx) {
               await setCourseSynced(ctx, c, !on);
               toast(on ? `已移除 ${c.name}` : c.mine ? `已添加 ${c.name}` : `已添加 ${c.name}，正在同步…`);
             }
-          }, on ? '移除' : '添加'));
+          }, on ? '移除' : '添加'),
+          picker);
       }))));
   };
   q.addEventListener('input', draw);
   draw();
   fill(body, 
-    h('div', { class: 'cm-top' }, q, h('span', { class: 'hint' }, `共 ${all.length} 门 · 最多同步 25 门`)),
+    h('div', { class: 'cm-top' }, q, h('span', { class: 'hint' }, `共 ${all.length} 门 · 最多同步 25 门 · 点课程左边的色块可以换颜色`)),
     listBox);
 }
 
@@ -358,20 +371,18 @@ function renderLang(body, ctx) {
 }
 
 function themeRow(ctx) {
-  const cur = ctx.state.settings?.theme || 'auto';
-  const btn = (t, label) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: async () => {
-    const { applyTheme } = await import('../lang.js');
-    applyTheme(t);
-    await ctx.store.setSettings({ theme: t });
-  } }, label);
+  const cur = normTheme(ctx.state.settings?.theme);
   return h('div', { class: 'theme-row' }, h('b', {}, '外观'),
-    h('div', { class: 'seg' }, btn('auto', '跟随系统'), btn('light', '浅色'), btn('dark', '深色')));
+    h('div', { class: 'theme-grid' }, ...THEMES.map((t) => h('button', { type: 'button', class: 'theme-card', 'aria-pressed': String(cur === t), onClick: async () => {
+      applyTheme(t);
+      await ctx.store.setSettings({ theme: t });
+    } }, themeSwatch(t, true), h('span', {}, THEME_NAME[t])))));
 }
 
 /** ctx: { state, store, rerender, scheduleResync, copyDiagnostics } */
 export function renderSettingsView(root, ctx) {
   const st = ctx.state;
-  once('courses', [st.data?.allCourses, st.data?.courses?.map((c) => c.id), st.settings?.hiddenCourseIds, st.settings?.addedCourseIds], () =>
+  once('courses', [st.data?.allCourses, st.data?.courses?.map((c) => c.id), st.settings?.hiddenCourseIds, st.settings?.addedCourseIds, st.settings?.courseColors], () =>
     renderCourses(section(root, 'courses', '课程管理', '移除不重要的课（比如社团、培训类"课程"），或者把没被自动识别的课加回来。改完会自动重新同步截止时间和课件。'), ctx));
   section(root, 'courses', '课程管理');
   once('lang', [getLang(), st.settings?.theme], () => renderLang(section(root, 'lang', '语言 / Language'), ctx));

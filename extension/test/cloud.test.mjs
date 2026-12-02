@@ -40,7 +40,7 @@ await test('上传时带上逐项时间', () => {
 await test('上传的设置只有白名单字段（不会带上 API key）', () => {
   const p = publicSettings({ hiddenCourseIds: ['1'], notify: true, anthropicKey: 'sk-ant-secret', somethingElse: 1 });
   assert.ok(!JSON.stringify(p).includes('secret'));
-  assert.deepEqual(Object.keys(p).sort(), ['addedCourseIds', 'customItems', 'gpa', 'hiddenCourseIds', 'lang', 'notify', 'theme', 'weights']);
+  assert.deepEqual(Object.keys(p).sort(), ['addedCourseIds', 'courseColors', 'customItems', 'gpa', 'hiddenCourseIds', 'lang', 'notify', 'theme', 'weights']);
 });
 await test('快照去掉下载地址和判断依据，体积更小', () => {
   const s = compactSnapshot({

@@ -92,7 +92,7 @@ async function render() {
     h('div', { class: 'pill' }, h('b', {}, data ? items.length : '–'), h('span', {}, '未完成'))
   );
 
-  const colors = courseColorMap(data?.courses || []);
+  const colors = courseColorMap(data?.courses || [], settings.courseColors);
   const names = Object.fromEntries((data?.courses || []).map((c) => [c.id, c.name]));
   // 优先显示今日计划；计划是空的就显示最近要到期的
   const plan = buildPlan(items, now, overrides);

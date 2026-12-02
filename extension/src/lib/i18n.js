@@ -283,6 +283,7 @@ const D = [
   ['跳过', 'Skip'], ['下一步', 'Next'], ['开始使用', 'Get started'],
   ['未来 7 天', 'Next 7 days'], ['{} 项待完成 · {}', '{0} to do · {1}'], ['接下来 7 天没有截止的事项。', 'Nothing due in the next 7 days.'],
   ['{}比较忙，提前安排一下。', '{} looks busy — plan ahead.'], ['最多的一天是{}（{} 项）。', 'Busiest day: {0} ({1}).'],
+  ['现在最该做', 'Do this now'], ['复习讲义 · {} 份', 'Review lectures · {}'], ['这门课还没有读到讲义', 'No lecture files found for this course yet'], ['全部讲义 →', 'All lectures →'], ['打开课件库 →', 'Open files →'], ['考试倒计时', 'Exam countdown'], ['{} 场', '{} exams'], ['· 只显示最近 {} 场', '· showing the next {}'], ['往前', 'Previous'], ['往后', 'Next'], ['回到本周', 'This week'], ['回到本月', 'This month'], ['{} 月 {} 日 – {} 日', '{0}/{1} – {0}/{2}'], ['{} 月 {} 日 – {} 月 {} 日', '{0}/{1} – {2}/{3}'], ['这一周没有待完成的事项。', 'Nothing open this week.'], ['{} 项待完成', '{} open'], ['{} 项待完成 · {}扎堆', '{0} open · busy on {1}'], ['点某一天，下面会列出那天的事项。', 'Click a day to list its items below.'], ['这天没有截止的事项。', 'Nothing due this day.'], ['显示方式', 'View'], ['今日计划还有 {} 件 · 越急、越重要的越靠前', '{} more in today’s plan · most urgent and important first'], ['外观：{}', 'Theme: {}'], ['樱花', 'Sakura'], ['海盐', 'Sea salt'], ['极夜', 'Midnight'], ['换个颜色', 'Change color'], ['换颜色：{}', 'Change color: {}'], ['颜色：{}', 'Color: {}'], ['共 {} 门 · 最多同步 25 门 · 点课程左边的色块可以换颜色', '{} total · up to 25 synced · click a course’s color tile to change it'],
   ['显示全部日期', 'Show all days'], ['这天没有截止的事项', 'Nothing due this day'], ['{}/{}', '{0}/{1}'],
   [' · 只看 {} 月 {} 日', ' · only {0}/{1}'], ['只看 {} 月 {} 日', 'only {0}/{1}'],
   ['有新版本时会自动更新，不用重新安装。', 'New versions install automatically — no reinstalling.'],
@@ -294,8 +295,8 @@ const D = [
   ['插件已重新加载。真正有新版本时就是这样（当时没开着插件页面，所以没有需要恢复的页面）。', 'The extension reloaded. That\'s what a real update looks like (no Course Helper pages were open, so nothing needed reopening).'],
   ['这是一次测试更新：点"立即更新"后插件会重新加载', 'This is a test update: click "Update now" and the extension reloads'],
   ['开着的课程助手页面会在原位置自动重新打开', 'Open Course Helper pages reopen in the same place automatically'],
-  ['外观', 'Appearance'], ['外观：跟随系统', 'Appearance: match system'], ['外观：浅色', 'Appearance: light'], ['外观：深色', 'Appearance: dark'],
-  ['跟随系统', 'System'], ['浅色', 'Light'], ['深色', 'Dark'],
+  ['外观', 'Appearance'], 
+  ['浅色', 'Light'], ['深色', 'Dark'],
   ['自动同步', 'Auto sync'], ['自动同步间隔', 'Auto sync interval'], ['每 {} 分钟', 'Every {} min'],
   [' · 另外打开插件、在 Brightspace 交完作业、电脑从休眠回来时也会马上同步', ' · It also syncs right away when you open the extension, after you submit on Brightspace, and when your computer wakes up'],
   ['这个邮箱已经注册过，已帮你登录：{}', 'That email was already registered — logged you in: {}'],
@@ -435,7 +436,7 @@ const words = [...exact.entries()].filter(([zh]) => zh.length <= 6).sort((a, b) 
 const SINGULAR = {
   items: 'item', days: 'day', files: 'file', courses: 'course', deadlines: 'deadline', requests: 'request', notes: 'note',
   attachments: 'attachment', downloads: 'download', tasks: 'task', lectures: 'lecture', pts: 'pt', minutes: 'minute',
-  hours: 'hour', attempts: 'attempt', messages: 'message', updates: 'update', submissions: 'submission', modules: 'module'
+  hours: 'hour', exams: 'exam', attempts: 'attempt', messages: 'message', updates: 'update', submissions: 'submission', modules: 'module'
 };
 
 function single(s, depth, onlyDot = false) {

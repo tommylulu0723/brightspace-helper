@@ -7,7 +7,7 @@ import { buildIcs } from '../lib/ics.js';
 import { BASE_URL } from '../lib/api.js';
 import { downloadPath } from '../lib/materials.js';
 import { createStore, KEYS } from '../store.js';
-import { h, fill, icon, I, toast, initials, shortDate, EXT_COLOR, confirmDialog } from './ui.js';
+import { h, fill, icon, I, toast, initials, shortDate, EXT_COLOR, confirmDialog, themeSwatch } from './ui.js';
 import { renderSettingsView, setCourseSynced } from './settings.js';
 import { buildPlan } from '../lib/plan.js';
 import { buildFeed, FEED_FILTERS } from '../lib/feed.js';
@@ -22,17 +22,18 @@ import { startTour } from './tour.js';
 import { openDetail } from './detail.js';
 import { computeGpa, SCALE } from '../lib/gpa.js';
 import { renderHistoryView } from './history.js';
+import { heroCard, examCards, calendarView } from './focus.js';
 import { historyView } from '../lib/history.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
-import { loadLang, loadTheme, applyTheme, THEMES } from '../lang.js';
+import { loadLang, loadTheme, applyTheme, normTheme, THEMES, THEME_NAME } from '../lang.js';
 import { translatePage, getLang, setLang } from '../lib/i18n.js';
 
 const store = createStore();
 const $ = (id) => document.getElementById(id);
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const NEW_MS = 7 * 24 * 3600 * 1000;
-let THEME = 'auto'; // 外观：auto / light / dark
+let THEME = 'light'; // 外观：见 lang.js 的 THEMES
 const VIEWS = ['deadlines', 'updates', 'materials', 'grades', 'history', 'settings'];
 
 let state = { data: null, status: {}, overrides: {}, settings: {}, cloud: null, updates: [], seenAt: 0 };
@@ -41,7 +42,7 @@ let ui = loadUi();
 const moduleOpen = new Map();
 
 function loadUi() {
-  const d = { view: 'deadlines', course: 'all', type: 'all', hideDone: false, lectureOnly: false, feed: 'all', planOpen: true, q: '' };
+  const d = { view: 'deadlines', course: 'all', type: 'all', hideDone: false, lectureOnly: false, feed: 'all', planOpen: true, q: '', dview: 'list' };
   try { Object.assign(d, JSON.parse(localStorage.getItem('ui') || '{}')); } catch { /* ignore */ }
   const hash = location.hash.slice(1);
   if (VIEWS.includes(hash)) d.view = hash;
@@ -49,8 +50,8 @@ function loadUi() {
   return d;
 }
 function saveUi() {
-  const { view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen } = ui;
-  try { localStorage.setItem('ui', JSON.stringify({ view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen })); } catch { /* ignore */ }
+  const { view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen, dview } = ui;
+  try { localStorage.setItem('ui', JSON.stringify({ view, course, type, hideDone, lectureOnly, feed, planOpen, target, gpaOpen, dview })); } catch { /* ignore */ }
 }
 
 
@@ -66,7 +67,7 @@ function ctxFor(now) {
   return {
     now,
     courses: list,
-    colors: courseColorMap(state.data?.courses || []),
+    colors: courseColorMap(state.data?.courses || [], state.settings?.courseColors),
     names: Object.fromEntries([...(state.data?.allCourses || []), ...(state.data?.courses || [])].map((c) => [c.id, c.name])),
     items: (state.data?.items || []).filter((it) => ids.has(it.courseId))
   };
@@ -274,8 +275,9 @@ function renderDeadlines(ctx) {
   const data = state.data;
   const byCourse = ctx.items.filter((it) => ui.course === 'all' || it.courseId === ui.course);
   const q = ui.q.trim().toLowerCase();
+  const mode = ['week', 'month'].includes(ui.dview) ? ui.dview : 'list';
   const filtered = byCourse.filter((it) => {
-    if (ui.day && dayKey(new Date(it.due)) !== ui.day) return false;
+    if (mode === 'list' && ui.day && dayKey(new Date(it.due)) !== ui.day) return false;
     if (ui.type !== 'all' && it.type !== ui.type) return false;
     if (ui.hideDone && isDone(it, ov)) return false;
     if (q && !`${it.title} ${names[it.courseId] || ''}`.toLowerCase().includes(q)) return false;
@@ -291,7 +293,21 @@ function renderDeadlines(ctx) {
   $('statUnverified').textContent = data ? s.unverified : '–';
 
   renderPlan(byCourse, ctx);
+  const exams = data ? examCards(byCourse, {
+    now, colors, names, overrides: ov, materials: data.materials,
+    title: (it) => (it.custom ? h('button', { type: 'button', class: 'title link-title', title: '编辑', onClick: () => customDialog(it) }, it.title) : it.url ? titleLink(it, ctx) : h('span', { class: 'title' }, it.title)),
+    onLectures: (cid, has) => { ui.course = cid; ui.lectureOnly = !!has; ui.q = ''; $('q').value = ''; saveUi(); setView('materials'); }
+  }) : null;
+  fill($('examBox'), exams);
   renderWeek(byCourse, ctx);
+  $('weekBox').hidden = mode !== 'list';
+  $('statsBox').hidden = mode !== 'list';
+  $('groups').hidden = mode !== 'list';
+  $('calBox').hidden = mode === 'list' || !data;
+  const en = getLang() === 'en';
+  fill($('viewSeg'), ...[['list', en ? 'List' : '列表'], ['week', en ? 'Week' : '周'], ['month', en ? 'Month' : '月']].map(([k, label]) => h('button', {
+    type: 'button', 'data-no-tr': '', 'aria-pressed': String(mode === k), onClick: () => { ui.dview = k; saveUi(); render(); }
+  }, label)));
 
   const types = ['all', ...Object.keys(TYPE_LABEL).filter((t) => byCourse.some((it) => it.type === t))];
   if (!types.includes(ui.type)) ui.type = 'all';
@@ -300,6 +316,24 @@ function renderDeadlines(ctx) {
     onClick: () => { ui.type = t; saveUi(); render(); }
   }, t === 'all' ? '全部' : TYPE_LABEL[t])));
   $('hideDone').checked = ui.hideDone;
+
+  if (data && mode !== 'list') {
+    // 周 / 月：把已经从 Brightspace 列表里消失的旧事项（记录里还留着）也画上去
+    const have = new Set(filtered.flatMap((it) => it.ids || [it.id]));
+    const cids = new Set(ctx.courses.map((c) => String(c.id)));
+    const old = (data.history || []).filter((e) => !(e.ids || [e.id]).some((id) => have.has(id)) && cids.has(String(e.courseId))
+      && (ui.course === 'all' || String(e.courseId) === String(ui.course)) && (ui.type === 'all' || e.type === ui.type)
+      && !(ui.hideDone && isDone(e, ov)) && (!q || `${e.title} ${names[e.courseId] || ''}`.toLowerCase().includes(q)));
+    calendarView($('calBox'), {
+      mode, items: [...filtered, ...old], now, colors, names, overrides: ov,
+      offset: (mode === 'week' ? ui.calWeek : ui.calMonth) || 0, day: ui.calDay,
+      onOffset: (n) => { if (mode === 'week') ui.calWeek = n; else { ui.calMonth = n; ui.calDay = null; } render(); },
+      onDay: (k) => { ui.calDay = k; render(); },
+      onOpen: (it) => (it.custom ? customDialog(it) : showDetail(it, ctx)),
+      row: (it) => renderRow(it, ctx)
+    });
+    return;
+  }
 
   const groupsEl = $('groups');
   if (!data) {
@@ -506,26 +540,37 @@ async function maybeTour(force = false) {
   startTour(() => store.set({ tourDoneAt: Date.now() }));
 }
 
-// ---------------- 主页的外观切换（跟随系统 → 浅色 → 深色） ----------------
-const THEME_ICON = {
-  auto: ['M12 3a9 9 0 1 0 0 18z', 'M12 3a9 9 0 0 1 0 18'],
-  light: ['M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z', 'M12 1v2', 'M12 21v2', 'M4.2 4.2l1.4 1.4', 'M18.4 18.4l1.4 1.4', 'M1 12h2', 'M21 12h2', 'M4.2 19.8l1.4-1.4', 'M18.4 5.6l1.4-1.4'],
-  dark: ['M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z']
-};
-const THEME_LABEL = { auto: '外观：跟随系统', light: '外观：浅色', dark: '外观：深色' };
+// ---------------- 主页的外观切换（点一下弹出 5 套主题） ----------------
+const PALETTE_ICON = ['M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3-3.5 3H15a2 2 0 0 0-1.5 3.3c.6.7.2 2.7-1.5 2.7z', 'M7.5 11.5h.01', 'M10 7.5h.01', 'M14.5 7.5h.01', 'M17 11h.01'];
 function paintThemeBtn() {
   const b = $('themeBtn');
   if (!b) return;
-  fill(b, icon(THEME_ICON[THEME] || THEME_ICON.auto, 16));
-  b.title = THEME_LABEL[THEME];
-  b.setAttribute('aria-label', THEME_LABEL[THEME]);
+  fill(b, icon(PALETTE_ICON, 16));
+  b.title = `外观：${THEME_NAME[THEME] || ''}`;
+  b.setAttribute('aria-label', '外观');
 }
-async function cycleTheme() {
-  THEME = THEMES[(THEMES.indexOf(THEME) + 1) % THEMES.length];
-  applyTheme(THEME);
+async function setTheme(t) {
+  THEME = applyTheme(t);
   paintThemeBtn();
-  toast(THEME_LABEL[THEME]);
   await store.setSettings({ theme: THEME });
+}
+function themeMenu() {
+  const old = document.getElementById('themeMenu');
+  if (old) { old.remove(); return; }
+  const btn = $('themeBtn');
+  const r = btn.getBoundingClientRect();
+  const menu = h('div', { id: 'themeMenu', class: 'theme-menu', role: 'menu', style: `top:${Math.round(r.bottom + 6)}px;right:${Math.max(8, Math.round(window.innerWidth - r.right))}px` },
+    ...THEMES.map((t) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(t === THEME), onClick: () => { setTheme(t); menu.remove(); } },
+      themeSwatch(t), h('span', {}, THEME_NAME[t]), t === THEME ? icon(I.check, 14) : null)));
+  document.body.append(menu);
+  const close = (e) => {
+    if (e.type === 'keydown' ? e.key !== 'Escape' : (menu.contains(e.target) || btn.contains(e.target))) return;
+    menu.remove();
+    document.removeEventListener('pointerdown', close, true);
+    document.removeEventListener('keydown', close, true);
+  };
+  document.addEventListener('pointerdown', close, true);
+  document.addEventListener('keydown', close, true);
 }
 
 // ---------------- 主页的语言切换 ----------------
@@ -685,10 +730,17 @@ function renderPlan(byCourse, ctx) {
         : `接下来 3 天没有截止事项${doneToday ? `，今天已完成 ${doneToday} 件` : ''}。可以提前看看"之后"的作业，或者休息一下。`)),
     plan.length ? h('div', { class: 'plan-count' }, h('b', {}, String(plan.length)), h('span', {}, '件待办')) : h('span', { class: 'plan-done', 'aria-hidden': 'true' }, icon(I.check, 22)));
   if (!plan.length) { fill(box, h('section', { class: 'plan empty-plan', 'aria-label': '今日计划' }, head)); return; }
-  const rows = shown.slice(0, ui.planOpen ? undefined : MAX).map((it, i) => {
+  const top = plan[0];
+  const hero = heroCard(top, {
+    now, color: colors[top.courseId] || '#888', courseName: names[top.courseId] || '',
+    title: top.custom ? h('span', {}, top.title) : top.url ? titleLink(top, ctx) : h('span', {}, top.title),
+    onDetail: () => (top.custom ? customDialog(top) : showDetail(top, ctx)),
+    onDone: () => setDone(top, true)
+  });
+  const rows = shown.slice(1, ui.planOpen ? undefined : MAX).map((it, i) => {
     const cc = colors[it.courseId] || '#888';
     return h('div', { class: 'plan-row' },
-      h('span', { class: 'plan-rank', 'aria-hidden': 'true' }, String(i + 1)),
+      h('span', { class: 'plan-rank', 'aria-hidden': 'true' }, String(i + 2)),
       h('button', { type: 'button', class: 'check', style: `--cc:${cc}`, 'aria-pressed': 'false', 'aria-label': `标记完成：${it.title}`, title: '标记完成', onClick: () => setDone(it, true) }, icon(I.check, 14)),
       h('div', { class: 'body' },
         it.custom ? h('button', { type: 'button', class: 'title link-title', title: '编辑', onClick: () => customDialog(it) }, it.title)
@@ -699,7 +751,9 @@ function renderPlan(byCourse, ctx) {
   const more = plan.length > MAX
     ? h('button', { type: 'button', class: 'link-btn plan-more', onClick: () => { ui.planOpen = !ui.planOpen; saveUi(); render(); } }, ui.planOpen ? '收起' : `还有 ${plan.length - MAX} 件，全部展开`)
     : null;
-  fill(box, h('section', { class: 'plan', 'aria-label': '今日计划' }, head, h('div', { class: 'plan-list' }, ...rows), more));
+  fill(box, h('section', { class: 'plan has-hero', 'aria-label': '今日计划' }, hero,
+    rows.length ? h('div', { class: 'plan-next' }, h('strong', {}, '接下来'), h('span', { class: 'muted' }, `今日计划还有 ${plan.length - 1} 件 · 越急、越重要的越靠前`)) : null,
+    rows.length ? h('div', { class: 'plan-list' }, ...rows) : null, more));
 }
 
 // ---------------- 动态 ----------------
@@ -1013,7 +1067,7 @@ $('manageCourses').addEventListener('click', () => openSettings('courses'));
 $('syncBtn').addEventListener('click', () => doSync());
 $('icsBtn').addEventListener('click', exportIcs);
 $('addBtn').addEventListener('click', () => customDialog());
-$('themeBtn').addEventListener('click', cycleTheme);
+$('themeBtn').addEventListener('click', themeMenu);
 $('fbBtn').addEventListener('click', () => openFeedback({ state, store, page: ui.view }));
 for (const b of document.querySelectorAll('#langMini [data-lang]')) b.addEventListener('click', () => switchLang(b.dataset.lang));
 $('matRefresh').addEventListener('click', () => { toast('正在重新读取所有课程的课件…'); doSync({ forceMaterials: true }); });
@@ -1027,14 +1081,14 @@ window.addEventListener('hashchange', () => {
 });
 
 // 演示模式（直接打开 html）可以用 ?lang=en 预览英文
-THEME = store.demo ? 'auto' : await loadTheme();
+THEME = store.demo ? applyTheme(new URLSearchParams(location.search).get('theme') || localStorage.getItem('ch_theme')) : await loadTheme();
 paintThemeBtn();
 const LANG = store.demo ? (setLang(new URLSearchParams(location.search).get('lang') || 'zh'), getLang()) : await loadLang();
 for (const b of document.querySelectorAll('#langMini [data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === getLang()));
 translatePage(document.body);
 store.onChanged((ch) => {
   const nt = ch?.settings?.newValue?.theme;
-  if (nt && nt !== THEME) { THEME = nt; applyTheme(nt); paintThemeBtn(); }
+  if (nt && normTheme(nt) !== THEME) { THEME = applyTheme(nt); paintThemeBtn(); }
   // 在别处（比如另一个标签页）切换了语言：整页重新加载
   if (ch?.settings && (ch.settings.newValue?.lang || 'x') !== (ch.settings.oldValue?.lang || 'x') && ch.settings.newValue?.lang && ch.settings.newValue.lang !== LANG) { location.reload(); return; }
   load();

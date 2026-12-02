@@ -169,7 +169,7 @@ function render() {
     return;
   }
   const courses = snap.courses || [];
-  const colors = courseColorMap(courses);
+  const colors = courseColorMap(courses, state.settings?.courseColors);
   const names = Object.fromEntries(courses.map((c) => [c.id, c.name]));
   const hidden = new Set(state.settings?.hiddenCourseIds || []);
   const items = (snap.items || []).filter((it) => names[it.courseId] && !hidden.has(it.courseId) && (course === 'all' || it.courseId === course));

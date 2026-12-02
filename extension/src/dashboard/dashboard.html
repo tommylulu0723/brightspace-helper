@@ -91,14 +91,9 @@
           </div>
         </div>
         <div id="planBox"></div>
-        <div id="weekBox"></div>
-        <div class="stats">
-          <div class="stat"><span class="stat-label">未完成</span><span id="statOpen" class="stat-num">–</span></div>
-          <div class="stat"><span class="stat-label">7 天内到期</span><span id="statSoon" class="stat-num warn">–</span></div>
-          <div class="stat"><span class="stat-label">确认逾期</span><span id="statOverdue" class="stat-num danger">–</span></div>
-          <div class="stat"><span class="stat-label">待你确认</span><span id="statUnverified" class="stat-num muted-num">–</span></div>
-        </div>
+        <div id="examBox"></div>
         <div class="filters">
+          <div id="viewSeg" class="seg view-seg" role="group" aria-label="显示方式"></div>
           <div id="typeChips" class="seg" role="group" aria-label="按类型筛选"></div>
           <label class="toggle">
             <input id="hideDone" type="checkbox">
@@ -106,6 +101,14 @@
             隐藏已完成
           </label>
         </div>
+        <div id="weekBox"></div>
+        <div class="stats" id="statsBox">
+          <div class="stat"><span class="stat-label">未完成</span><span id="statOpen" class="stat-num">–</span></div>
+          <div class="stat"><span class="stat-label">7 天内到期</span><span id="statSoon" class="stat-num warn">–</span></div>
+          <div class="stat"><span class="stat-label">确认逾期</span><span id="statOverdue" class="stat-num danger">–</span></div>
+          <div class="stat"><span class="stat-label">待你确认</span><span id="statUnverified" class="stat-num muted-num">–</span></div>
+        </div>
+        <div id="calBox" hidden></div>
         <div id="groups" class="groups"></div>
       </section>
 

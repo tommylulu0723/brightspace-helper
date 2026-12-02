@@ -7,6 +7,24 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.12.0',
+    d: '2026-12-02',
+    items: [
+      '首页最上面是一张大卡片："现在最该做"的那一件，带剩余时间',
+      '考试单独置顶成倒计时卡片，下面直接挂着这门课的讲义',
+      '截止时间可以按 周 / 月 的日历看，一眼看出哪天扎堆',
+      '外观改成 5 套主题：浅色、深色、樱花、海盐、极夜（右上角调色盘）',
+      '每门课的颜色可以自己选（设置 → 课程管理，点课程左边的色块）'
+    ],
+    en: [
+      'A big "Do this now" card at the top of the home page, with the time left',
+      'Exams are pinned as countdown cards with that course’s lecture files underneath',
+      'Deadlines can be viewed as a week or month calendar, so crowded days stand out',
+      'Five themes: Light, Dark, Sakura, Sea salt, Midnight (palette button, top right)',
+      'Pick your own color for each course (Settings → Courses, click the color tile)'
+    ]
+  },
+  {
     v: '1.11.0',
     d: '2026-11-30',
     items: [

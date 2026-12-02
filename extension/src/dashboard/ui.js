@@ -1,3 +1,4 @@
+import { THEME_SWATCH } from '../lang.js';
 // 界面小工具：建 DOM（文字一律走 textContent，不拼 HTML）、图标、提示条。
 import { tr } from '../lib/i18n.js';
 
@@ -121,4 +122,11 @@ export function confirmDialog({ title, body, ok = '确定', cancel = '取消', d
     document.body.append(dlg);
     dlg.showModal();
   });
+}
+
+/** 主题的小预览：背景上一张卡片 + 一条主色 */
+export function themeSwatch(t, big = false) {
+  const [bg, surface, accent, ink] = THEME_SWATCH[t] || THEME_SWATCH.light;
+  return h('span', { class: `theme-swatch${big ? ' big' : ''}`, style: `background:${bg}`, 'aria-hidden': 'true' },
+    h('i', { style: `background:${surface};border-color:${ink}22` }, h('em', { style: `background:${accent}` }), h('em', { style: `background:${ink};opacity:.35` })));
 }
