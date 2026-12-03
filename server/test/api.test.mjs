@@ -330,5 +330,31 @@ await test('数据写坏了也能启动（自动备份坏文件）', async () =>
   s2.server.close();
 });
 
+await test('手机 ↔ 电脑：手机上打的勾、换的主题，插件合并时能拿到；电脑上别的设置不会被手机盖掉', async () => {
+  const { mergeState, publicSettings } = await import('../../extension/src/lib/cloud.js');
+  const r = await api('POST', '/api/auth/login', { body: { email: 'tommy@nyu.edu', password: 'password123' } });
+  const token = r.data.token || admin;
+  // 电脑（插件）先传一份：有一个打勾、主题是深色、隐藏了一门课
+  const t0 = Date.now() - 60000;
+  const pc = { overrides: { a: true }, overridesAt: t0, settings: { theme: 'dark', hiddenCourseIds: ['9'] }, settingsTs: { theme: t0, hiddenCourseIds: t0 }, settingsAt: t0 };
+  await api('PUT', '/api/state', { token, body: { overrides: pc.overrides, overridesAt: pc.overridesAt, settings: publicSettings(pc.settings, pc.settingsTs), settingsAt: pc.settingsAt } });
+  // 手机：先拿最新的，再打一个勾、换主题（和 m.js 里的做法一样）
+  let fresh = (await api('GET', '/api/state', { token })).data;
+  await api('PUT', '/api/state', { token, body: { overrides: { ...fresh.overrides, b: true }, overridesAt: Math.max(Date.now(), fresh.overridesAt + 1) } });
+  fresh = (await api('GET', '/api/state', { token })).data;
+  const now = Math.max(Date.now(), fresh.settingsAt + 1);
+  await api('PUT', '/api/state', { token, body: { settings: { ...fresh.settings, theme: 'ocean', _ts: { ...fresh.settings._ts, theme: now } }, settingsAt: now } });
+  // 电脑下一次云同步：两个勾都在，主题变成手机选的，隐藏的课还在
+  const remote = (await api('GET', '/api/state', { token })).data;
+  const m = mergeState(pc, remote);
+  assert.deepEqual(m.overrides, { a: true, b: true });
+  assert.equal(m.settings.theme, 'ocean');
+  assert.deepEqual(m.settings.hiddenCourseIds, ['9']);
+  assert.equal(m.changedLocal, true);
+  // 反过来：电脑上再打一个勾，手机刷新能看到
+  await api('PUT', '/api/state', { token, body: { overrides: { ...m.overrides, c: true }, overridesAt: Date.now() + 5 } });
+  assert.deepEqual((await api('GET', '/api/state', { token })).data.overrides, { a: true, b: true, c: true });
+});
+
 server.close();
 console.log(process.exitCode ? '\n有测试失败' : `\n全部 ${passed} 个测试通过`);

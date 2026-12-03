@@ -692,6 +692,14 @@ async function pushHealth() {
   try { await cloud.putState(c.server, c.token, { health: await healthInfo() }); } catch { /* 下次再说 */ }
 }
 
+// 手机上打的勾、换的主题：打开弹窗 / 汇总页时马上拉一次，汇总页开着的时候每分钟拉一次（不重新读 Brightspace，很轻）
+let lastCloudPull = 0;
+async function cloudPull() {
+  if (Date.now() - lastCloudPull < 20 * 1000) return;
+  lastCloudPull = Date.now();
+  try { await (cloudRunning || cloudSync({ pushSnapshot: false })); } catch { /* 下次再说 */ }
+}
+
 function scheduleCloudPush() {
   clearTimeout(cloudTimer);
   cloudTimer = setTimeout(() => {
@@ -839,7 +847,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg && msg.type === 'maybeSync') {
     // 打开插件弹窗 / 汇总页：超过 2 分钟没同步就马上同步一次
+    cloudPull();
     maybeSync('open', 2 * 60 * 1000).then(sendResponse);
+    return true;
+  }
+  if (msg && msg.type === 'cloudPull') {
+    cloudPull().then(() => sendResponse({ ok: true }));
     return true;
   }
   if (msg && msg.type === 'verify') {

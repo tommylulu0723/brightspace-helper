@@ -2,7 +2,7 @@ import { TYPE_LABEL, courseColorMap, isDone, formatDue, formatRelative, formatAg
 import { isDoneStatus } from '/lib/merge.js';
 import { buildPlan } from '/lib/plan.js';
 import { setLang, getLang, guessLang, translatePage } from '/lib/i18n.js';
-import { computeGpa } from '/lib/gpa.js';
+import { letterFor, letterPoints } from '/lib/gpa.js';
 
 // 语言：账号里存的 > 这台设备上次选的 > 浏览器语言
 // 网址里的 ?lang= 优先：iPad / iPhone 添加到主屏幕后 localStorage 有时存不住，
@@ -147,14 +147,40 @@ const CHECK_SVG = () => {
 };
 
 async function toggle(it) {
-  const ov = { ...(state.overrides || {}) };
-  const done = !isDone(it, ov);
-  for (const id of it.ids || [it.id]) delete ov[id];
-  if (done !== isDoneStatus(it.status)) ov[it.id] = done;
-  state.overrides = ov;
+  const flip = (base) => {
+    const ov = { ...(base || {}) };
+    for (const id of it.ids || [it.id]) delete ov[id];
+    if (done !== isDoneStatus(it.status)) ov[it.id] = done;
+    return ov;
+  };
+  const done = !isDone(it, state.overrides || {});
+  state.overrides = flip(state.overrides);
   state.overridesAt = Date.now();
   render();
-  try { await api('PUT', '/api/state', { overrides: ov, overridesAt: state.overridesAt }); } catch (e) { toast(`没保存上：${e.message}`); }
+  try {
+    // 先拿服务器上最新的再改：电脑上刚打的勾不会被手机这边的旧数据盖掉
+    const fresh = await api('GET', '/api/state');
+    const ov = flip(fresh.overrides);
+    const at = Math.max(Date.now(), (fresh.overridesAt || 0) + 1);
+    await api('PUT', '/api/state', { overrides: ov, overridesAt: at });
+    state = { ...state, ...fresh, overrides: ov, overridesAt: at, me: state.me };
+    render();
+  } catch (e) { toast(`没保存上：${e.message}`); }
+}
+
+// 改一项会同步的设置（现在只有主题）：带上这一项自己的修改时间，电脑上的插件按"谁新用谁"逐项合并
+async function saveSetting(key, value) {
+  state.settings = { ...(state.settings || {}), [key]: value };
+  render();
+  try {
+    const fresh = await api('GET', '/api/state');
+    const now = Math.max(Date.now(), (fresh.settingsAt || 0) + 1);
+    const cur = fresh.settings || {};
+    const settings = { ...cur, [key]: value, _ts: { ...(cur._ts || {}), [key]: now } };
+    await api('PUT', '/api/state', { settings, settingsAt: now });
+    state = { ...state, ...fresh, settings, settingsAt: now, me: state.me };
+    toast('已保存，电脑上也会跟着换');
+  } catch (e) { toast(`没保存上：${e.message}`); }
 }
 
 // ---------------- 页面：待办 / 成绩 / 我的 ----------------
@@ -180,13 +206,22 @@ function setPage(p) {
 
 // 主题跟账号里的设置走（电脑上选了哪套，手机也是哪套）
 const THEMES = ['light', 'dark', 'sakura', 'ocean', 'midnight'];
+const THEME_NAME = { light: '浅色', dark: '深色', sakura: '樱花', ocean: '海盐', midnight: '极夜' };
+const THEME_SWATCH = { light: ['#F5F4F1', '#57068C'], dark: ['#1A191D', '#B98CEB'], sakura: ['#FBF2F5', '#BE185D'], ocean: ['#EEF4F8', '#0B62B8'], midnight: ['#0A1120', '#6CB6FF'] };
 function applyTheme(t) {
   if (!THEMES.includes(t)) return;
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('ch_theme', t); } catch { /* ignore */ }
 }
 
-const initials = (name) => String(name || '').split(/\s+/).filter((w) => /^[A-Za-z一-鿿]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
+// 和电脑上一样的缩写规则（Introduction to Web Design → WD）
+function initials(name) {
+  const s = String(name || '').trim();
+  if (/^[一-鿿]/.test(s)) return s.slice(0, 2);
+  const stop = new Set(['to', 'and', 'of', 'the', 'in', 'for', 'a', 'an', 'introduction', 'intro', '&', '-', '–']);
+  const words = s.split(/[\s:·,()/-]+/).filter((w) => w && !stop.has(w.toLowerCase()) && /[a-z]/i.test(w));
+  return (words.slice(0, 2).map((w) => w[0]).join('') || s.slice(0, 2)).toUpperCase();
+}
 const fmtNum = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 
 function bigSpan(ms) {
@@ -232,9 +267,11 @@ function render() {
     h('div', { class: 'mstat' }, h('b', {}, s.open), h('span', {}, '未完成')),
     h('div', { class: 'mstat warn' }, h('b', {}, s.soon), h('span', {}, '7 天内')),
     h('div', { class: `mstat${s.overdue ? ' danger' : ''}` }, h('b', {}, s.overdue), h('span', {}, '确认逾期')));
-  $('courses').replaceChildren(...[{ id: 'all', name: '全部' }, ...courses].map((c) =>
-    h('button', { type: 'button', 'aria-pressed': String(course === c.id), style: c.id === 'all' ? null : `--cc:${colors[c.id]}`, onClick: () => { course = c.id; render(); } },
-      c.id === 'all' ? null : h('i', { class: 'dot' }), h('span', { 'data-no-tr': c.id === 'all' ? null : '' }, c.name))));
+  // 课程筛选：一排缩写色块，全部一眼看得到、不用横着滑；点中的那门展开成全名
+  $('courses').replaceChildren(
+    h('button', { type: 'button', class: 'call', 'aria-pressed': String(course === 'all'), onClick: () => { course = 'all'; render(); } }, '全部'),
+    ...courses.map((c) => h('button', { type: 'button', class: 'cc', 'aria-pressed': String(course === c.id), 'aria-label': c.name, title: c.name, style: `--cc:${colors[c.id]}`, 'data-no-tr': '', onClick: () => { course = course === c.id ? 'all' : c.id; render(); } },
+      h('b', {}, initials(c.name)), course === c.id ? h('span', {}, c.name) : null)));
   renderPlan(items, now, ov, colors, names);
 
   const row = (it) => {
@@ -293,42 +330,31 @@ function renderGrades(snap, courses, colors) {
   const grades = snap.grades;
   const sum = snap.gradeSummary || {};
   if (!grades) {
-    box.replaceChildren(h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩和 GPA。'));
+    box.replaceChildren(h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩。'));
     return;
   }
-  const cfg = state.settings?.gpa || {};
   const list = courses.filter((c) => !c.mine && c.id !== '__mine');
-  const rows = list.map((c) => {
-    const g = grades[c.id];
-    const x = sum[c.id] || {};
-    return { id: c.id, pct: x.pct ?? g?.final?.pct ?? null, displayed: g?.final?.displayed, credits: cfg.credits?.[c.id] ?? x.credits ?? 4, off: !!cfg.exclude?.[c.id] };
-  });
-  const gpa = computeGpa(rows, cfg.prior);
   const SRC = { final: '老师公布的总成绩', manual: '按你确认的权重', bs: '按成绩册的权重', syllabus: '按 syllabus 的权重', avg: '得分率（没算权重）' };
-  const head = gpa.rows.some((r) => r.letter) ? h('div', { class: 'mgpa' },
-    h('div', { class: 'mgpa-main' }, h('span', {}, gpa.hasPrior ? '预估累计 GPA' : '预估 GPA（本学期）'), h('b', { 'data-no-tr': '' }, (gpa.cumulative ?? 0).toFixed(2))),
-    gpa.hasPrior && gpa.term != null ? h('div', { class: 'mgpa-side' }, h('span', {}, '本学期'), h('b', { 'data-no-tr': '' }, gpa.term.toFixed(2))) : null,
-    h('p', {}, '按最常见的分数线估算，正式 GPA 以 Albert 为准。学分和计不计入在电脑上改。')) : null;
-  const cards = list.map((c, i) => {
+  const cards = list.map((c) => {
     const g = grades[c.id];
     const x = sum[c.id] || {};
-    const r = gpa.rows[i];
-    const pct = rows[i].pct;
+    const pct = x.pct ?? g?.final?.pct ?? null;
+    const letter = (letterPoints(g?.final?.displayed) || letterFor(pct))?.letter || null;
     const items = g?.items || [];
     const open = gradeOpen.has(c.id);
-    const sub = !items.length && pct == null ? '还没有出分' : [SRC[x.src] || null, `${items.length} 项成绩`, r.letter && !r.counted ? '不计入 GPA' : null].filter(Boolean).join(' · ');
+    const sub = !items.length && pct == null ? '还没有出分' : [SRC[x.src] || null, `${items.length} 项成绩`].filter(Boolean).join(' · ');
     return h('div', { class: `gcard mgrade${open ? ' open' : ''}` },
       h('button', { type: 'button', class: 'mgrade-head', 'aria-expanded': String(open), disabled: !items.length, onClick: () => { if (open) gradeOpen.delete(c.id); else gradeOpen.add(c.id); render(); } },
         h('span', { class: 'mavatar', style: `--cc:${colors[c.id]}`, 'data-no-tr': '' }, initials(c.name)),
         h('span', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, c.name), h('span', { class: 'mmeta' }, sub)),
-        h('span', { class: 'mscore', 'data-no-tr': '' }, h('b', {}, pct == null ? '—' : `${Math.round(pct * 10) / 10}%`), r.letter ? h('span', {}, r.letter) : null),
+        h('span', { class: 'mscore', 'data-no-tr': '' }, h('b', {}, pct == null ? '—' : `${Math.round(pct * 10) / 10}%`), letter ? h('span', {}, letter) : null),
         items.length ? h('span', { class: 'chev', 'aria-hidden': 'true', 'data-no-tr': '' }, open ? '▾' : '▸') : null),
       open ? h('div', { class: 'mgrade-items' }, ...items.map((it) => h('div', { class: 'mgi' },
         h('span', { class: 'mgi-name', 'data-no-tr': '' }, it.name),
         h('span', { class: 'mgi-score', 'data-no-tr': '' }, it.num != null && it.den ? `${fmtNum(it.num)} / ${fmtNum(it.den)}` : it.displayed || ''),
         h('b', { class: 'mgi-pct', 'data-no-tr': '' }, it.pct != null ? `${Math.round(it.pct)}%` : '')))) : null);
   });
-  box.replaceChildren(head, ...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
+  box.replaceChildren(...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
 }
 
 // ---------------- 我的 ----------------
@@ -336,6 +362,11 @@ function renderMe() {
   $('meBox').replaceChildren(
     h('span', { class: 'mavatar big', 'data-no-tr': '' }, initials(state.me.name)),
     h('div', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, state.me.name), h('span', { class: 'mmeta', 'data-no-tr': '' }, state.me.email)));
+  const cur = document.documentElement.dataset.theme;
+  $('themeBox').replaceChildren(
+    h('div', { class: 'mset-row' }, h('b', {}, '外观'), h('span', { class: 'mmeta' }, '和电脑上的插件同步')),
+    h('div', { class: 'mthemes' }, ...THEMES.map((t) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: () => saveSetting('theme', t) },
+      h('i', { style: `background:${THEME_SWATCH[t][0]}` }, h('em', { style: `background:${THEME_SWATCH[t][1]}` })), h('span', {}, THEME_NAME[t])))));
 }
 
 function renderRemind() {
@@ -407,5 +438,13 @@ async function start() {
 if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) $('installTip').hidden = true;
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && token) start(); });
-setInterval(() => { if (state) render(); }, 60000);
+async function refresh() {
+  try {
+    const st = await api('GET', '/api/state');
+    state = { ...st, me: state.me };
+    render();
+  } catch { /* 下次再说 */ }
+}
+// 开着的时候每分钟拿一次最新的：电脑上打的勾、新同步的作业会自己出现
+setInterval(() => { if (!state || document.hidden || !token || $('app').hidden) return; refresh(); }, 60000);
 start();

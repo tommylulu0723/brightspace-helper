@@ -29,6 +29,7 @@ export function createStore() {
       checkUpdate: () => chrome.runtime.sendMessage({ type: 'checkUpdate' }),
       verify: () => chrome.runtime.sendMessage({ type: 'verify' }),
       maybeSync: () => chrome.runtime.sendMessage({ type: 'maybeSync' }),
+      cloudPull: () => chrome.runtime.sendMessage({ type: 'cloudPull' }).catch(() => {}),
       testUpdate: () => chrome.runtime.sendMessage({ type: 'testUpdate' }),
       applyUpdate: () => chrome.runtime.sendMessage({ type: 'applyUpdate' }),
       detail: (item) => chrome.runtime.sendMessage({ type: 'detail', item: { id: item.id, ids: item.ids, courseId: item.courseId } }),
