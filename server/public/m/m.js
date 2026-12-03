@@ -47,6 +47,11 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// 往一个节点里放内容：自动跳过 null / false（直接用 replaceChildren 会把 null 显示成 "null" 四个字）
+function put(el, ...kids) {
+  el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+}
+
 function toast(msg) {
   const t = $('toast');
   t.textContent = msg;
@@ -116,7 +121,7 @@ $('loginForm').addEventListener('submit', async (e) => {
       e.target.hidden = true;
       document.querySelector('.tabs2').hidden = true;
       $('regDone').hidden = false;
-      $('regDone').replaceChildren(
+      put($('regDone'), 
         h('strong', {}, `注册成功，${r.user.firstName}！${r.user.role === 'admin' ? '你是第一个注册的，已经是管理员。' : ''}`),
         h('p', {}, '最后一步：在电脑的 Chrome 里打开课程助手插件，用这个邮箱和密码登录。插件会读取 Brightspace 上的姓名核对，通过后这里就能看到你的截止时间。'),
         r.user.role === 'admin' ? h('a', { class: 'btn', href: '/admin/' }, '打开管理后台') : null,
@@ -168,21 +173,6 @@ async function toggle(it) {
   } catch (e) { toast(`没保存上：${e.message}`); }
 }
 
-// 改一项会同步的设置（现在只有主题）：带上这一项自己的修改时间，电脑上的插件按"谁新用谁"逐项合并
-async function saveSetting(key, value) {
-  state.settings = { ...(state.settings || {}), [key]: value };
-  render();
-  try {
-    const fresh = await api('GET', '/api/state');
-    const now = Math.max(Date.now(), (fresh.settingsAt || 0) + 1);
-    const cur = fresh.settings || {};
-    const settings = { ...cur, [key]: value, _ts: { ...(cur._ts || {}), [key]: now } };
-    await api('PUT', '/api/state', { settings, settingsAt: now });
-    state = { ...state, ...fresh, settings, settingsAt: now, me: state.me };
-    toast('已保存，电脑上也会跟着换');
-  } catch (e) { toast(`没保存上：${e.message}`); }
-}
-
 // ---------------- 页面：待办 / 成绩 / 我的 ----------------
 const L = (zh, en) => (getLang() === 'en' ? en : zh);
 const PAGES = ['todo', 'grades', 'me'];
@@ -204,7 +194,7 @@ function setPage(p) {
   }
 }
 
-// 主题跟账号里的设置走（电脑上选了哪套，手机也是哪套）
+// 主题只管这台手机（不跟电脑同步）：存在这台设备上，没选过就按系统深浅
 const THEMES = ['light', 'dark', 'sakura', 'ocean', 'midnight'];
 const THEME_NAME = { light: '浅色', dark: '深色', sakura: '樱花', ocean: '海盐', midnight: '极夜' };
 const THEME_SWATCH = { light: ['#F5F4F1', '#57068C'], dark: ['#1A191D', '#B98CEB'], sakura: ['#FBF2F5', '#BE185D'], ocean: ['#EEF4F8', '#0B62B8'], midnight: ['#0A1120', '#6CB6FF'] };
@@ -235,7 +225,6 @@ function render() {
   const now = new Date();
   const snap = state?.snapshot;
   const ov = state?.overrides || {};
-  applyTheme(state?.settings?.theme);
   for (const b of document.querySelectorAll('#mtabs button')) b.setAttribute('aria-current', String(b.dataset.page === page));
   $('pageTodo').hidden = page !== 'todo';
   $('pageGrades').hidden = page !== 'grades';
@@ -245,12 +234,12 @@ function render() {
   renderMe();
   renderRemind();
   if (!snap) {
-    $('stats').replaceChildren();
-    $('courses').replaceChildren();
+    put($('stats'), );
+    put($('courses'), );
     $('plan').hidden = true;
     const empty = () => h('div', { class: 'empty' }, '还没有数据。在电脑的 Chrome 插件里登录同一个账号并同步一次，这里就能看到了。');
-    $('list').replaceChildren(empty());
-    $('pageGrades').replaceChildren(empty());
+    put($('list'), empty());
+    put($('pageGrades'), empty());
     return;
   }
   const hidden = new Set(state.settings?.hiddenCourseIds || []);
@@ -263,12 +252,12 @@ function render() {
 
   const items = (snap.items || []).filter((it) => names[it.courseId] && (course === 'all' || it.courseId === course));
   const s = stats(items, now, ov);
-  $('stats').replaceChildren(
+  put($('stats'), 
     h('div', { class: 'mstat' }, h('b', {}, s.open), h('span', {}, '未完成')),
     h('div', { class: 'mstat warn' }, h('b', {}, s.soon), h('span', {}, '7 天内')),
     h('div', { class: `mstat${s.overdue ? ' danger' : ''}` }, h('b', {}, s.overdue), h('span', {}, '确认逾期')));
   // 课程筛选：一排缩写色块，全部一眼看得到、不用横着滑；点中的那门展开成全名
-  $('courses').replaceChildren(
+  put($('courses'), 
     h('button', { type: 'button', class: 'call', 'aria-pressed': String(course === 'all'), onClick: () => { course = 'all'; render(); } }, '全部'),
     ...courses.map((c) => h('button', { type: 'button', class: 'cc', 'aria-pressed': String(course === c.id), 'aria-label': c.name, title: c.name, style: `--cc:${colors[c.id]}`, 'data-no-tr': '', onClick: () => { course = course === c.id ? 'all' : c.id; render(); } },
       h('b', {}, initials(c.name)), course === c.id ? h('span', {}, c.name) : null)));
@@ -293,7 +282,7 @@ function render() {
   const open = items.filter((it) => !isDone(it, ov));
   const done = items.filter((it) => isDone(it, ov)).sort((a, b) => Date.parse(b.due) - Date.parse(a.due)).slice(0, 30);
   const groups = groupItems(open, now, ov);
-  $('list').replaceChildren(
+  put($('list'), 
     ...(groups.length ? groups.map((g) => h('section', {},
       h('div', { class: 'ghead' }, h('h2', { class: g.id === 'overdue' ? 'danger' : '' }, g.label), h('span', {}, `${g.items.length} 项`)),
       h('div', { class: 'gcard' }, ...g.items.map(row)))) : [h('div', { class: 'empty' }, '没有待办')]),
@@ -314,7 +303,7 @@ function renderPlan(items, now, ov, colors, names) {
   const [n, unit] = bigSpan(ms);
   const tone = ms < 0 ? 'danger' : ms < 24 * 3600e3 ? 'warn' : '';
   const cc = colors[next.courseId];
-  box.replaceChildren(h('div', { class: 'mhero', style: `--cc:${cc}` },
+  put(box, h('div', { class: 'mhero', style: `--cc:${cc}` },
     h('div', { class: 'mbody' },
       h('span', { class: 'mkicker' }, plan.length ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : '不急 · 下一件要交的'),
       next.url ? h('a', { class: 'mhero-title', href: next.url, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, next.title) : h('span', { class: 'mhero-title', 'data-no-tr': '' }, next.title),
@@ -330,7 +319,7 @@ function renderGrades(snap, courses, colors) {
   const grades = snap.grades;
   const sum = snap.gradeSummary || {};
   if (!grades) {
-    box.replaceChildren(h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩。'));
+    put(box, h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩。'));
     return;
   }
   const list = courses.filter((c) => !c.mine && c.id !== '__mine');
@@ -354,18 +343,18 @@ function renderGrades(snap, courses, colors) {
         h('span', { class: 'mgi-score', 'data-no-tr': '' }, it.num != null && it.den ? `${fmtNum(it.num)} / ${fmtNum(it.den)}` : it.displayed || ''),
         h('b', { class: 'mgi-pct', 'data-no-tr': '' }, it.pct != null ? `${Math.round(it.pct)}%` : '')))) : null);
   });
-  box.replaceChildren(...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
+  put(box, ...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
 }
 
 // ---------------- 我的 ----------------
 function renderMe() {
-  $('meBox').replaceChildren(
+  put($('meBox'), 
     h('span', { class: 'mavatar big', 'data-no-tr': '' }, initials(state.me.name)),
     h('div', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, state.me.name), h('span', { class: 'mmeta', 'data-no-tr': '' }, state.me.email)));
   const cur = document.documentElement.dataset.theme;
-  $('themeBox').replaceChildren(
-    h('div', { class: 'mset-row' }, h('b', {}, '外观'), h('span', { class: 'mmeta' }, '和电脑上的插件同步')),
-    h('div', { class: 'mthemes' }, ...THEMES.map((t) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: () => saveSetting('theme', t) },
+  put($('themeBox'), 
+    h('div', { class: 'mset-row' }, h('b', {}, '外观'), h('span', { class: 'mmeta' }, '只在这台手机上生效')),
+    h('div', { class: 'mthemes' }, ...THEMES.map((t) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: () => { applyTheme(t); renderMe(); } },
       h('i', { style: `background:${THEME_SWATCH[t][0]}` }, h('em', { style: `background:${THEME_SWATCH[t][1]}` })), h('span', {}, THEME_NAME[t])))));
 }
 
@@ -381,7 +370,7 @@ function renderRemind() {
     } catch (e) { toast(e.message); }
   };
   const chip = (key, label) => h('button', { type: 'button', 'aria-pressed': String(r[key] !== false), onClick: () => set({ [key]: r[key] === false }) }, label);
-  $('remind').replaceChildren(
+  put($('remind'), 
     h('div', {}, h('b', {}, '邮件提醒'), h('span', {}, ` · 发到 ${state.me.email}`)),
     h('div', { class: 'mcourses' }, chip('h24', '截止前 24 小时'), chip('h3', '截止前 3 小时')));
 }
@@ -402,7 +391,7 @@ function showLocked(msg) {
   $('synced').textContent = '';
   const l = $('locked');
   l.hidden = false;
-  l.replaceChildren(h('strong', {}, '还不能使用'), h('p', {}, msg), h('p', { class: 'muted' }, '在电脑的 Chrome 里打开课程助手插件，登录 Brightspace 后会自动核对姓名。核对通过后刷新这个页面。'));
+  put(l, h('strong', {}, '还不能使用'), h('p', {}, msg), h('p', { class: 'muted' }, '在电脑的 Chrome 里打开课程助手插件，登录 Brightspace 后会自动核对姓名。核对通过后刷新这个页面。'));
 }
 
 async function start() {
