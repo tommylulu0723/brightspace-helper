@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createClient, interpretResponse, AuthRequiredError } from '../src/lib/api.js';
 import { runSync, pickCurrentCourses, submissionStatus } from '../src/lib/sync.js';
-import { mergeItems, cleanTitle, isStartEvent } from '../src/lib/merge.js';
+import { mergeItems, cleanTitle, isStartEvent, detectType } from '../src/lib/merge.js';
 import { groupItems, stats, badgeCount, formatDue } from '../src/lib/format.js';
 import { buildIcs } from '../src/lib/ics.js';
 import { parseQuizListHtml, parseDropboxListHtml, gradeIndex, combineStatus } from '../src/lib/status.js';
@@ -387,6 +387,20 @@ await test('同步时顺便读公告和成绩；没权限的课安静跳过；�
   assert.equal(res.grades['101'].final, null);
   assert.equal(srv.calls.filter((p) => p === '/d2l/api/le/1.85/101/grades/values/myGradeValues/').length, 1);
   assert.equal(res.warnings.length, 0, res.warnings.join('；'));
+});
+
+await test('作业箱里的考试 / 展示能认出来，周边作业（复习、提纲、幻灯片）不算', () => {
+  assert.equal(detectType('assignment', 'Final Oral Exam'), 'exam');
+  assert.equal(detectType('assignment', 'Midterm'), 'exam');
+  assert.equal(detectType('assignment', 'Oral Presentation'), 'presentation');
+  assert.equal(detectType('assignment', 'Discussion Leader Presentation and Written Briefing'), 'presentation');
+  assert.equal(detectType('assignment', 'Exam 2 Review Sheet'), 'assignment');
+  assert.equal(detectType('assignment', 'Presentation Slides'), 'assignment');
+  assert.equal(detectType('assignment', 'Extra Credit Opportunity - Fall 2026'), 'assignment');
+  assert.equal(detectType('assignment', 'A/B Test Report'), 'assignment');
+  assert.equal(detectType('assignment', 'JavaScript-Behaviour'), 'assignment');
+  assert.equal(detectType('quiz', 'Unit Test 3'), 'exam');
+  assert.equal(detectType('discussion', 'Exam questions thread'), 'discussion');
 });
 
 console.log(process.exitCode ? '\n有测试失败' : `\n全部 ${passed} 个测试通过`);

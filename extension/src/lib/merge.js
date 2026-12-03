@@ -21,8 +21,21 @@ export function normTitle(title) {
     .trim();
 }
 
+// 作业箱里的"考试 / 展示"：有些老师把期末口试、presentation 也开成一个作业箱。
+// 只认明确的说法（exam / midterm / presentation），"test" 太泛不算；复习、反思、提纲、幻灯片这类周边作业也不算。
+const DROPBOX_EXAM_RE = /\b(mid-?term|exam|examination)\b|期中考|期末考|考试/i;
+const DROPBOX_PRES_RE = /\bpresentations?\b|口头报告|课堂展示|演讲/i;
+const AROUND_RE = /\b(review|reflection|corrections?|wrapper|prep|preparation|practice|study guide|extra credit|survey|outline|proposal|slides?|peer (review|evaluation|feedback)|sign-?up|topic selection)\b|复习|反思|订正|提纲|幻灯片/i;
+
 export function detectType(baseType, title) {
-  if (EXAM_RE.test(title || '') && baseType !== 'discussion' && baseType !== 'assignment') return 'exam';
+  const t = title || '';
+  if (baseType === 'assignment') {
+    if (AROUND_RE.test(t)) return baseType;
+    if (DROPBOX_EXAM_RE.test(t)) return 'exam';
+    if (DROPBOX_PRES_RE.test(t)) return 'presentation';
+    return baseType;
+  }
+  if (EXAM_RE.test(t) && baseType !== 'discussion') return 'exam';
   return baseType;
 }
 

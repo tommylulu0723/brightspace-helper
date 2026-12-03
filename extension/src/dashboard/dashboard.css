@@ -887,3 +887,5 @@ body.locked .theme-btn { margin-left: auto; }
   .cal-chips { display: none; } .cal-dots { display: flex; justify-content: center; }
   .theme-row { flex-direction: column; }
 }
+.plan-next { align-items: center; }
+.plan-done.small { width: 22px; height: 22px; flex: none; }

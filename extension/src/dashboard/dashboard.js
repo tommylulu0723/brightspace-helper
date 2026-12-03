@@ -729,14 +729,23 @@ function renderPlan(byCourse, ctx) {
         ? '截止前 3 天开始出现，考试提前 7 天；越急、越重要的越靠前（考试 > 作业 > 讨论）。'
         : `接下来 3 天没有截止事项${doneToday ? `，今天已完成 ${doneToday} 件` : ''}。可以提前看看"之后"的作业，或者休息一下。`)),
     plan.length ? h('div', { class: 'plan-count' }, h('b', {}, String(plan.length)), h('span', {}, '件待办')) : h('span', { class: 'plan-done', 'aria-hidden': 'true' }, icon(I.check, 22)));
-  if (!plan.length) { fill(box, h('section', { class: 'plan empty-plan', 'aria-label': '今日计划' }, head)); return; }
-  const top = plan[0];
-  const hero = heroCard(top, {
-    now, color: colors[top.courseId] || '#888', courseName: names[top.courseId] || '',
+  const heroOf = (top, kicker) => heroCard(top, {
+    now, kicker, color: colors[top.courseId] || '#888', courseName: names[top.courseId] || '',
     title: top.custom ? h('span', {}, top.title) : top.url ? titleLink(top, ctx) : h('span', {}, top.title),
     onDetail: () => (top.custom ? customDialog(top) : showDetail(top, ctx)),
     onDone: () => setDone(top, true)
   });
+  if (!plan.length) {
+    // 这几天没有要赶的：大卡片照样在，放"下一件要交的"，让人知道接下来是什么
+    const next = byCourse.filter((it) => !isDone(it, state.overrides) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
+    if (!next) { fill(box, h('section', { class: 'plan empty-plan', 'aria-label': '今日计划' }, head)); return; }
+    fill(box, h('section', { class: 'plan has-hero', 'aria-label': '今日计划' }, heroOf(next, '不急 · 下一件要交的'),
+      h('div', { class: 'plan-next' }, h('span', { class: 'plan-done small', 'aria-hidden': 'true' }, icon(I.check, 14)), h('strong', {}, '这几天没有要赶的'),
+        h('span', { class: 'muted' }, `接下来 3 天没有截止事项${doneToday ? `，今天已完成 ${doneToday} 件` : ''}。`))));
+    return;
+  }
+  const top = plan[0];
+  const hero = heroOf(top);
   const rows = shown.slice(1, ui.planOpen ? undefined : MAX).map((it, i) => {
     const cc = colors[it.courseId] || '#888';
     return h('div', { class: 'plan-row' },
