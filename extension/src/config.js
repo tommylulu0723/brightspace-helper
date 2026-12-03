@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.13.0',
+    d: '2026-12-03',
+    items: [
+      '电脑关着也能更新：服务器用 Brightspace 的日历订阅，每 15 分钟看一次新作业和改了的截止时间（设置 → 账号里开启）',
+      '手机上打的勾传到电脑更快了；手机网页课程筛选改成一排缩写，主题在手机上单独选'
+    ],
+    en: [
+      'Updates while your computer is off: the server reads Brightspace’s calendar subscription every 15 minutes for new assignments and changed deadlines (turn on in Settings → Account)',
+      'Ticks made on your phone reach your computer faster; the mobile course filter is now a row of initials, and the phone has its own theme'
+    ]
+  },
+  {
     v: '1.12.2',
     d: '2026-12-02',
     items: [

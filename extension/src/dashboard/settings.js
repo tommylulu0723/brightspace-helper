@@ -70,6 +70,54 @@ function remindersBox(c, ctx) {
       try { await cloud.testEmail(c.server, c.token); toast(`测试邮件已发到 ${u.email}，没收到就看看垃圾邮件`); } catch (x) { toast(x.message); }
     } }, '发一封测试邮件')));
 }
+// 日历订阅：服务器拿着 Brightspace 的日历订阅链接自己去看，电脑关着也能更新截止时间
+function feedBox(c, ctx) {
+  const f = c.feed;
+  const saveCloud = (feed) => ctx.store.set({ cloud: { ...ctx.state.cloud, feed } });
+  const input = h('input', { type: 'url', class: 'input', placeholder: 'https://brightspace.nyu.edu/d2l/le/calendar/feed/user/feed.ics?token=…', 'aria-label': '日历订阅链接', autocomplete: 'off', spellcheck: 'false' });
+  const save = async (btn) => {
+    const v = input.value.trim();
+    if (!v) { toast('先把链接贴进来'); return; }
+    btn.disabled = true;
+    try {
+      const out = await cloud.updateProfile(c.server, c.token, { calFeed: v });
+      await saveCloud(out.feed || null);
+      toast(`已开启，读到 ${out.feed?.count ?? 0} 个要交的事项`);
+    } catch (e) { toast(`没开成：${e.message}`); btn.disabled = false; }
+  };
+  const status = !f?.on ? h('span', { class: 'chip neutral' }, '没开启')
+    : f.ok === false ? h('span', { class: 'chip danger' }, '读取出错')
+      : h('span', { class: 'chip ok' }, '已开启');
+  const line = !f?.on ? '现在只有电脑开着 Chrome 的时候才会更新。'
+    : f.ok === false ? `${f.error || '读不了'}${f.okAt ? `（上次成功：${new Date(f.okAt).toLocaleString()}）` : ''}`
+      : `服务器每 15 分钟看一次${f.okAt ? `，上次是 ${new Date(f.okAt).toLocaleString()}` : ''}，日历里有 ${f.count ?? 0} 个要交的事项。`;
+  return h('div', { class: 'reminder-box feed-box' },
+    h('div', { class: 'reminder-head' }, h('strong', {}, '电脑关着也更新'), status),
+    h('span', { class: 'muted' }, '用 Brightspace 的日历订阅：老师新加的作业、改了的截止时间，电脑关着也会出现在手机上，提醒邮件也照发。它只有截止时间，交没交、成绩还是要等电脑同步。'),
+    h('span', { class: f?.on && f.ok === false ? 'err' : 'muted' }, line),
+    f?.on
+      ? h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn small', onClick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await cloud.updateProfile(c.server, c.token, { calFeed: '' }); await saveCloud(null); toast('已关闭'); } catch (x) { toast(x.message); }
+      } }, '关闭'))
+      : h('div', { class: 'feed-setup' },
+        h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn small primary', onClick: async (e) => {
+          const b = e.currentTarget;
+          b.disabled = true;
+          const r = await ctx.store.findFeed?.();
+          b.disabled = false;
+          toast(r?.ok ? `找到了，已开启（${r.feed?.count ?? 0} 个事项）` : r?.code === 'NOT_FOUND' ? '没自动找到，按下面的步骤复制一次链接' : `没开成：${r?.error || ''}`);
+        } }, '自动查找并开启')),
+        h('details', { class: 'feed-steps' }, h('summary', {}, '自动找不到？自己复制一次（1 分钟）'),
+          h('ol', {},
+            h('li', {}, '打开 Brightspace，点顶部的 Calendar。'),
+            h('li', {}, '点 Settings，勾上 Enable Calendar Feeds，保存。'),
+            h('li', {}, '点 Subscribe，选 All Calendars and Tasks，复制下面那串链接。'),
+            h('li', {}, '贴到这里，点"开启"。')),
+          h('div', { class: 'feed-paste' }, input, h('button', { type: 'button', class: 'btn small', onClick: (e) => save(e.currentTarget) }, '开启')),
+          h('span', { class: 'muted small' }, '这个链接等于一把只能看日历的钥匙，别发给别人；想作废就在 Brightspace 的日历设置里关掉再打开订阅。'))));
+}
+
 let authMode = 'login';
 let serverInfo = null;
 
@@ -97,6 +145,7 @@ function renderAccount(body, ctx) {
           c.error ? h('span', { class: 'err' }, c.error) : null)),
       verifyLine(u),
       remindersBox(c, ctx),
+      feedBox(c, ctx),
       h('div', { class: 'btn-row' },
         h('button', { type: 'button', class: 'btn', onClick: async (e) => {
           e.currentTarget.disabled = true;
@@ -389,7 +438,7 @@ export function renderSettingsView(root, ctx) {
   section(root, 'lang', '语言 / Language');
   once('notify', [st.settings?.notify, st.settings?.notifyPlan, st.settings?.notifyUpdates, st.settings?.autoApplyUpdate, st.settings?.syncEvery], () => renderNotify(section(root, 'notify', '通知'), ctx));
   section(root, 'notify', '通知');
-  once('account', [st.cloud?.token, st.cloud?.user, st.cloud?.error, st.cloud?.lastCloudSync, authMode], () =>
+  once('account', [st.cloud?.token, st.cloud?.user, st.cloud?.error, st.cloud?.lastCloudSync, st.cloud?.feed, authMode], () =>
     renderAccount(section(root, 'account', (REQUIRE_LOGIN ? '账号与邮件提醒' : '账号与云同步（可选）'), null), ctx));
   section(root, 'account', (REQUIRE_LOGIN ? '账号与邮件提醒' : '账号与云同步（可选）'));
   once('diag', [st.data?.lastSync, st.data?.warnings], () => renderDiag(section(root, 'diag', '诊断'), ctx));

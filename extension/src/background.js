@@ -10,6 +10,7 @@ import { VERSION_NOTES, REQUIRE_LOGIN } from './config.js';
 import { gateState, isBlocking } from './lib/gate.js';
 import { withCustom } from './lib/custom.js';
 import { gradeSummary } from './lib/weighted.js';
+import { findFeed } from './lib/feedfind.js';
 import { tr } from './lib/i18n.js';
 import { loadLang } from './lang.js';
 import { parseFirstNotes } from './lib/selfupdate.js';
@@ -660,7 +661,7 @@ async function cloudSync({ pushSnapshot = true } = {}) {
       await cloud.putState(c.server, c.token, body);
       await chrome.storage.local.set({ healthPushedAt: Date.now() });
       const { cloud: cur } = await chrome.storage.local.get('cloud');
-      await chrome.storage.local.set({ cloud: { ...(cur || c), user: me.user, flags: me.flags || {}, announcement: me.announcement || '', lastCloudSync: new Date().toISOString(), error: null } });
+      await chrome.storage.local.set({ cloud: { ...(cur || c), user: me.user, feed: me.feed || null, flags: me.flags || {}, announcement: me.announcement || '', lastCloudSync: new Date().toISOString(), error: null } });
       await refreshBadge();
       return { ok: true, pulled: merged.changedLocal };
     } catch (e) {
@@ -690,6 +691,35 @@ async function pushHealth() {
   if (!c?.token || c.user?.verify?.status !== 'ok' || Date.now() - healthPushedAt < 3600 * 1000) return;
   await chrome.storage.local.set({ healthPushedAt: Date.now() });
   try { await cloud.putState(c.server, c.token, { health: await healthInfo() }); } catch { /* 下次再说 */ }
+}
+
+// 日历订阅：服务器拿着这个链接，电脑关着也能看到新作业 / 改了的截止时间。
+// 这里试着在 Brightspace 里自动找到链接并交给服务器；找不到（比如你还没在日历设置里打开订阅）就等用户自己贴。
+async function discoverFeed({ force = false } = {}) {
+  const { cloud: c, data, feedTry } = await chrome.storage.local.get(['cloud', 'data', 'feedTry']);
+  if (!c?.token || c.user?.verify?.status !== 'ok') return { ok: false, error: '要先登录课程助手账号' };
+  if (!force && (c.feed?.on || (feedTry && Date.now() - feedTry.at < 24 * 3600 * 1000))) return { ok: !!c.feed?.on, skipped: true };
+  const ou = data?.courses?.find((x) => /^\d+$/.test(String(x.id)))?.id;
+  if (!ou) return { ok: false, error: '先同步一次，读到课程以后才能找' };
+  const fetchText = async (url) => {
+    const res = await fetch(url, { credentials: 'include', redirect: 'follow' });
+    if (!res.ok || LOGIN_URL_RE.test(res.url)) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  };
+  const found = await findFeed({ base: BASE_URL, orgUnitId: ou, fetchText });
+  if (!found.url) {
+    await chrome.storage.local.set({ feedTry: { at: Date.now(), ok: false } });
+    return { ok: false, code: 'NOT_FOUND', error: '没在 Brightspace 里找到订阅链接' };
+  }
+  try {
+    const out = await cloud.updateProfile(c.server, c.token, { calFeed: found.url });
+    const { cloud: cur } = await chrome.storage.local.get('cloud');
+    await chrome.storage.local.set({ cloud: { ...(cur || c), feed: out.feed || null }, feedTry: { at: Date.now(), ok: true } });
+    return { ok: true, feed: out.feed };
+  } catch (e) {
+    await chrome.storage.local.set({ feedTry: { at: Date.now(), ok: false, error: e.message } });
+    return { ok: false, error: e.message };
+  }
 }
 
 // 手机上打的勾、换的主题：打开弹窗 / 汇总页时马上拉一次，汇总页开着的时候每分钟拉一次（不重新读 Brightspace，很轻）
@@ -729,7 +759,7 @@ function syncNow(reason, { forceMaterials = false } = {}) {
       const { settings: cur = {} } = await chrome.storage.local.get('settings');
       await notifyDueSoon(withCustom(result, cur));
       await notifyDailyPlan(withCustom(result, cur));
-      cloudSync().catch(() => {});
+      cloudSync().catch(() => {}).then(() => discoverFeed()).catch(() => {});
       return { ok: true };
     } catch (e) {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -898,6 +928,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg && msg.type === 'cloudSync') {
     cloudSync().then(sendResponse);
+    return true;
+  }
+  if (msg && msg.type === 'findFeed') {
+    discoverFeed({ force: true }).then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
   if (msg && msg.type === 'download' && Array.isArray(msg.files)) {

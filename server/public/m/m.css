@@ -171,3 +171,14 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .mthemes i { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; }
 .mthemes em { width: 14px; height: 14px; border-radius: 50%; }
 .mcourses:has(.cc[aria-pressed="true"]) .cc:not([aria-pressed="true"]) { flex-basis: 32px; font-size: 11px; }
+
+/* 我的 → 电脑关着也更新 */
+.mmeta.wrap { white-space: normal; overflow: visible; line-height: 1.5; display: block; }
+.mtag { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--neutral-ink); }
+.mtag.ok { background: var(--ok-soft); color: var(--ok); } .mtag.danger { background: var(--danger-soft); color: var(--danger); }
+.mfeed-row { display: flex; gap: 8px; }
+.mfeed-row .input { flex: 1; min-width: 0; font-size: 13px; }
+#feedBox > .btn { align-self: flex-start; }
+.mfeed-row .input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; outline: none; min-height: 36px; font-size: 16px; }
+.mfeed-row .input:focus { border-color: var(--accent); }
+.mcard:empty { display: none; }

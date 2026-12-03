@@ -22,6 +22,7 @@ export function createStore() {
       onChanged: (fn) => chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local') fn(changes); }),
       sync: (opts = {}) => chrome.runtime.sendMessage({ type: 'sync', ...opts }),
       cloudSync: () => chrome.runtime.sendMessage({ type: 'cloudSync' }),
+      findFeed: () => chrome.runtime.sendMessage({ type: 'findFeed' }),
       download: (files) => chrome.runtime.sendMessage({ type: 'download', files }),
       openDashboard: (view) => chrome.runtime.sendMessage({ type: 'openDashboard', view }),
       version: () => chrome.runtime.getManifest().version,

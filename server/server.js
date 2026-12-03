@@ -12,6 +12,7 @@ import { namesMatch, displayName } from './lib/names.js';
 import { sendMail, smtpConfigured } from './lib/mailer.js';
 import { pickReminders, pruneSent, buildReminderEmail, itemKey } from './lib/reminders.js';
 import { staleCheck, upcomingFrom, buildStaleEmail } from './lib/stale.js';
+import { checkFeedUrl, parseIcs, feedItems, applyFeed, fetchFeed } from './lib/feed.js';
 
 // 和插件共用"是否已完成"的判断：Docker 里在 ./shared/lib，源码里在 ../extension/src/lib
 const __here = path.dirname(fileURLToPath(import.meta.url));
@@ -41,7 +42,7 @@ const MIME = {
   '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8'
 };
 
-export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'), adminEmails = process.env.ADMIN_EMAILS || '', trustProxy = process.env.TRUST_PROXY !== '0', siteName = process.env.SITE_NAME || '课程助手', reminderEveryMs = 5 * 60 * 1000, mailer = sendMail } = {}) {
+export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dirname, 'data'), adminEmails = process.env.ADMIN_EMAILS || '', trustProxy = process.env.TRUST_PROXY !== '0', siteName = process.env.SITE_NAME || '课程助手', reminderEveryMs = 5 * 60 * 1000, mailer = sendMail, feedEveryMs = Number(process.env.FEED_EVERY_MIN || 15) * 60 * 1000, feedHosts = (process.env.FEED_HOSTS || 'brightspace.nyu.edu').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean), fetcher = (...a) => globalThis.fetch(...a) } = {}) {
   const db = createDb(dataDir);
   const D = () => db.data;
   const admins = new Set(adminEmails.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
@@ -325,12 +326,56 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     return { ok: true };
   });
 
+  // ---------- 日历订阅：电脑关着的时候，服务器自己去 Brightspace 的日历订阅里看有没有新作业 / 改了的截止时间 ----------
+  const feedInfo = (user) => (user.calFeed ? { on: true, ...(db.readState(user.id).feed || {}) } : null);
+  async function refreshFeed(user, now = Date.now()) {
+    const chk = checkFeedUrl(user.calFeed, feedHosts);
+    const r = chk.ok ? await fetchFeed(chk.url, { fetcher }) : { ok: false, error: chk.error };
+    // 上面那一步要等网络；等完再读状态、改完马上写回，中间不再等别的，免得把插件刚传上来的数据盖掉
+    const st = db.readState(user.id);
+    const prev = st.feed || {};
+    const meta = { at: new Date(now).toISOString(), ok: r.ok, okAt: prev.okAt || null, count: prev.count || 0, added: 0, moved: 0 };
+    if (!r.ok) {
+      meta.error = r.error;
+      meta.fails = (prev.fails || 0) + 1;
+    } else {
+      const events = parseIcs(r.text);
+      meta.okAt = meta.at;
+      meta.events = events.length;
+      if (st.snapshot) {
+        const items = feedItems(events, { courses: st.snapshot.courses || [], base: chk.base, now });
+        const res = applyFeed(st.snapshot, items, { now });
+        meta.count = items.length;
+        meta.added = res.added;
+        meta.moved = res.moved;
+        if (res.added || res.moved) meta.changedAt = meta.at;
+        else if (prev.changedAt) meta.changedAt = prev.changedAt;
+      }
+    }
+    st.feed = meta;
+    db.writeState(user.id, st);
+    return meta;
+  }
+  let feedsRunning = false;
+  async function runFeeds(now = Date.now()) {
+    if (feedsRunning) return { skipped: true };
+    feedsRunning = true;
+    let n = 0;
+    try {
+      for (const u of D().users) {
+        if (!u.calFeed || u.disabled || !verified(u)) continue;
+        try { await refreshFeed(u, now); n++; } catch (e) { console.error('日历订阅出错', u.email, e); }
+      }
+    } finally { feedsRunning = false; }
+    return { checked: n };
+  }
+
   route('GET', '/api/me', ({ req }) => {
     const { user } = authenticate(req);
-    return { user: publicUser(user), flags: flagsFor(), announcement: D().settings.announcement || '' };
+    return { user: publicUser(user), feed: feedInfo(user), flags: flagsFor(), announcement: D().settings.announcement || '' };
   });
 
-  route('PATCH', '/api/me', ({ req, body }) => {
+  route('PATCH', '/api/me', async ({ req, body }) => {
     const { user } = authenticate(req);
     // 校验通过后不能自己改名字（要改找管理员），没通过时可以改正拼写
     if ((body.firstName != null || body.lastName != null) && !verified(user)) {
@@ -348,8 +393,28 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
       const old = user.reminders || {};
       user.reminders = { h24: (r.h24 ?? old.h24) !== false, h3: (r.h3 ?? old.h3) !== false, stale: (r.stale ?? old.stale) !== false };
     }
+    if (body.calFeed != null) {
+      requireVerified(user);
+      const raw = str(body.calFeed, 600);
+      if (!raw) {
+        delete user.calFeed;
+        const st = db.readState(user.id);
+        if (st.feed) { delete st.feed; db.writeState(user.id, st); }
+      } else {
+        const chk = checkFeedUrl(raw, feedHosts);
+        if (!chk.ok) throw new HttpError(400, chk.error);
+        const before = user.calFeed;
+        user.calFeed = chk.url;
+        // 马上试一次：链接不对当场就告诉你，不用等十几分钟才发现
+        const meta = await refreshFeed(user);
+        if (!meta.ok) {
+          if (before) user.calFeed = before; else delete user.calFeed;
+          throw new HttpError(400, meta.error || '这个链接读不了');
+        }
+      }
+    }
     db.save();
-    return { user: publicUser(user) };
+    return { user: publicUser(user), feed: feedInfo(user) };
   });
 
   // 插件读到 Brightspace 上的姓名后调用：一致才放行，并把这个 Brightspace 账号绑定到这个注册账号
@@ -430,7 +495,8 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     return {
       overrides: s.overrides || {}, overridesAt: s.overridesAt || 0,
       settings: s.settings || {}, settingsAt: s.settingsAt || 0,
-      snapshot: s.snapshot || null, snapshotAt: s.snapshotAt || 0
+      snapshot: s.snapshot || null, snapshotAt: s.snapshotAt || 0,
+      feed: user.calFeed ? { on: true, ...(s.feed || {}) } : null
     };
   });
 
@@ -443,6 +509,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     if (D().settings.flags.sync === false) throw new HttpError(403, '管理员暂时关闭了云同步', 'SYNC_OFF');
     const s = db.readState(user.id);
     let changed = false;
+    let newSnap = false;
     // 插件每次连上来都报告一下自己的同步状态（"好久没同步"提醒靠它判断原因）
     user.pingAt = new Date().toISOString();
     if (body.health && typeof body.health === 'object') {
@@ -476,9 +543,12 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
       };
       db.save();
       changed = true;
+      newSnap = true;
     }
     if (changed) db.writeState(user.id, s);
     else db.save();
+    // 插件传了新的一份：把日历订阅里的再并一次（两分钟内刚拉过就不重复拉）
+    if (newSnap && user.calFeed && Date.now() - (Date.parse(s.feed?.at) || 0) > 2 * 60 * 1000) refreshFeed(user).catch((e) => console.error('日历订阅出错', e));
     return { ok: true, overridesAt: s.overridesAt || 0, settingsAt: s.settingsAt || 0, snapshotAt: s.snapshotAt || 0 };
   }, { limit: 8 * 1024 * 1024 });
 
@@ -823,9 +893,11 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
   cleaner.unref();
   const ticker = reminderEveryMs > 0 ? setInterval(() => { runReminders().catch((e) => console.error('提醒邮件出错', e)); }, reminderEveryMs) : null;
   ticker?.unref();
-  server.on('close', () => { clearInterval(cleaner); clearInterval(ticker); db.flush(); });
+  const feeder = feedEveryMs > 0 ? setInterval(() => { runFeeds().catch((e) => console.error('日历订阅出错', e)); }, feedEveryMs) : null;
+  feeder?.unref();
+  server.on('close', () => { clearInterval(cleaner); clearInterval(ticker); clearInterval(feeder); db.flush(); });
 
-  return { server, db, runReminders };
+  return { server, db, runReminders, runFeeds };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -403,4 +403,18 @@ await test('作业箱里的考试 / 展示能认出来，周边作业（复习�
   assert.equal(detectType('discussion', 'Exam questions thread'), 'discussion');
 });
 
+await test('在页面源码里找日历订阅链接：转义的斜杠、相对地址、&amp; 都认得', async () => {
+  const { feedUrlIn, findFeed } = await import('../src/lib/feedfind.js');
+  const B = 'https://brightspace.nyu.edu';
+  assert.equal(feedUrlIn('<input value="https://brightspace.nyu.edu/d2l/le/calendar/feed/user/feed.ics?token=abc123XYZ_-9">', B), `${B}/d2l/le/calendar/feed/user/feed.ics?token=abc123XYZ_-9`);
+  assert.equal(feedUrlIn('{"Url":"https:\\/\\/brightspace.nyu.edu\\/d2l\\/le\\/calendar\\/feed\\/user\\/feed.ics?token=abc123def"}', B), `${B}/d2l/le/calendar/feed/user/feed.ics?token=abc123def`);
+  assert.equal(feedUrlIn('href="/d2l/le/calendar/feed/user/feed.ics?token=abc123def&amp;x=1"', B), `${B}/d2l/le/calendar/feed/user/feed.ics?token=abc123def`);
+  assert.equal(feedUrlIn('<a href="/d2l/le/calendar/6606">Calendar</a>', B), null);
+  const seen = [];
+  const r = await findFeed({ base: B, orgUnitId: 101, fetchText: async (u) => { seen.push(u); if (seen.length === 1) throw new Error('404'); return seen.length === 3 ? 'x /d2l/le/calendar/feed/user/feed.ics?token=tok123456 y' : '<html></html>'; } });
+  assert.equal(r.url, `${B}/d2l/le/calendar/feed/user/feed.ics?token=tok123456`);
+  assert.equal(seen.length, 3);
+  assert.equal((await findFeed({ base: B, orgUnitId: 101, fetchText: async () => '' })).url, null);
+});
+
 console.log(process.exitCode ? '\n有测试失败' : `\n全部 ${passed} 个测试通过`);

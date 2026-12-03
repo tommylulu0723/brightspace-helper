@@ -230,9 +230,12 @@ function render() {
   $('pageGrades').hidden = page !== 'grades';
   $('pageMe').hidden = page !== 'me';
   $('hello').textContent = `${snap?.user?.name?.split(' ')[0] || state.me.name}，${now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好'}`;
-  $('synced').textContent = snap?.lastSync ? `插件 ${formatAgo(snap.lastSync, now)}同步` : '电脑上的插件还没同步过';
+  // 电脑关着的时候，日历订阅还在更新：顶上把两个时间都写出来，知道哪部分是新的
+  const feedAt = state.feed?.on && state.feed.okAt && (!snap?.lastSync || Date.parse(state.feed.okAt) > Date.parse(snap.lastSync) + 60000) ? state.feed.okAt : null;
+  $('synced').textContent = snap?.lastSync ? (feedAt ? `插件 ${formatAgo(snap.lastSync, now)}同步 · 日历 ${formatAgo(feedAt, now)}更新` : `插件 ${formatAgo(snap.lastSync, now)}同步`) : '电脑上的插件还没同步过';
   renderMe();
   renderRemind();
+  renderFeed();
   if (!snap) {
     put($('stats'), );
     put($('courses'), );
@@ -356,6 +359,34 @@ function renderMe() {
     h('div', { class: 'mset-row' }, h('b', {}, '外观'), h('span', { class: 'mmeta' }, '只在这台手机上生效')),
     h('div', { class: 'mthemes' }, ...THEMES.map((t) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: () => { applyTheme(t); renderMe(); } },
       h('i', { style: `background:${THEME_SWATCH[t][0]}` }, h('em', { style: `background:${THEME_SWATCH[t][1]}` })), h('span', {}, THEME_NAME[t])))));
+}
+
+// 日历订阅：电脑关着也更新截止时间
+function renderFeed() {
+  const f = state.feed;
+  const box = $('feedBox');
+  const set = async (calFeed, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      const out = await api('PATCH', '/api/me', { calFeed });
+      state.feed = out.feed || null;
+      toast(calFeed ? `已开启，读到 ${out.feed?.count ?? 0} 个要交的事项` : '已关闭');
+      if (calFeed) await refresh(); else render();
+    } catch (e) { toast(`没开成：${e.message}`); if (btn) btn.disabled = false; }
+  };
+  const head = h('div', { class: 'mset-row' }, h('b', {}, '电脑关着也更新'),
+    h('span', { class: `mtag${f?.on ? (f.ok === false ? ' danger' : ' ok') : ''}` }, !f?.on ? '没开启' : f.ok === false ? '读取出错' : '已开启'));
+  if (f?.on) {
+    put(box, head,
+      h('span', { class: 'mmeta wrap' }, f.ok === false ? (f.error || '读不了') : `服务器每 15 分钟看一次 Brightspace 的日历，有 ${f.count ?? 0} 个要交的事项。交没交、成绩还是要等电脑同步。`),
+      h('button', { type: 'button', class: 'btn small', onClick: (e) => set('', e.currentTarget) }, '关闭'));
+    return;
+  }
+  const input = h('input', { type: 'url', class: 'input', placeholder: 'https://brightspace.nyu.edu/…/feed.ics?token=…', 'aria-label': '日历订阅链接', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  put(box, head,
+    h('span', { class: 'mmeta wrap' }, '把 Brightspace 的日历订阅链接贴进来：老师新加的作业、改了的截止时间，电脑关着也会更新。'),
+    h('span', { class: 'mmeta wrap' }, 'Brightspace → Calendar → Settings 勾上 Enable Calendar Feeds → Subscribe → 复制链接。电脑上的插件也会试着自动帮你开。'),
+    h('div', { class: 'mfeed-row' }, input, h('button', { type: 'button', class: 'btn small', onClick: (e) => { const v = input.value.trim(); if (v) set(v, e.currentTarget); else toast('先把链接贴进来'); } }, '开启')));
 }
 
 function renderRemind() {
