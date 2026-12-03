@@ -298,7 +298,10 @@ function render() {
 // 最上面只放一件：现在最该做的；这几天没有要赶的就放下一件要交的
 function renderPlan(items, now, ov, colors, names) {
   const plan = buildPlan(items, now, ov);
-  const next = plan[0] || items.filter((it) => !isDone(it, ov) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
+  // 放最近要交的那一件（和电脑上一样只按截止时间挑）
+  const upcoming = items.filter((it) => !isDone(it, ov) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
+  const next = [...plan, ...(upcoming ? [upcoming] : [])].sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
+  const inPlan = !!next && plan.some((it) => it.id === next.id);
   const box = $('plan');
   box.hidden = !next;
   if (!next) return;
@@ -308,7 +311,7 @@ function renderPlan(items, now, ov, colors, names) {
   const cc = colors[next.courseId];
   put(box, h('div', { class: 'mhero', style: `--cc:${cc}` },
     h('div', { class: 'mbody' },
-      h('span', { class: 'mkicker' }, plan.length ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : '不急 · 下一件要交的'),
+      h('span', { class: 'mkicker' }, inPlan ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : plan.length ? '最近要交的' : '不急 · 下一件要交的'),
       next.url ? h('a', { class: 'mhero-title', href: next.url, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, next.title) : h('span', { class: 'mhero-title', 'data-no-tr': '' }, next.title),
       h('div', { class: 'mmeta' },
         h('span', { class: 'mcourse', style: `--cc:${cc}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[next.courseId])),

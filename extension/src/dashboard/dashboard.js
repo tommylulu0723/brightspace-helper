@@ -292,6 +292,7 @@ function renderDeadlines(ctx) {
   $('statOverdue').textContent = data ? s.overdue : '–';
   $('statUnverified').textContent = data ? s.unverified : '–';
 
+  renderFeedPrompt();
   renderPlan(byCourse, ctx);
   const exams = data ? examCards(byCourse, {
     now, colors, names, overrides: ov, materials: data.materials,
@@ -713,6 +714,29 @@ function renderFile(t, mod, now) {
 }
 
 // ---------------- 今日计划 ----------------
+// 一键打开"电脑关着也更新"：登录了账号、还没开的人会在首页看到一次，点一下就好，不用自己去 Brightspace 复制链接
+let feedBusy = false;
+function renderFeedPrompt() {
+  const box = $('feedPrompt');
+  const c = state.cloud;
+  let off = false;
+  try { off = localStorage.getItem('feedPromptOff') === '1'; } catch { /* ignore */ }
+  if (store.demo || !c?.token || c.user?.verify?.status !== 'ok' || c.feed?.on || off || !state.data?.courses?.length) { fill(box); return; }
+  const dismiss = () => { try { localStorage.setItem('feedPromptOff', '1'); } catch { /* ignore */ } render(); };
+  fill(box, h('div', { class: 'feed-prompt' },
+    h('div', { class: 'body' }, h('strong', {}, '让手机在电脑关着的时候也能更新'),
+      h('span', { class: 'muted' }, '点一下开启：会替你在 Brightspace 的日历设置里打开订阅，之后老师新加的作业、改了的截止时间，电脑关着也会到手机和提醒邮件里。')),
+    h('button', { type: 'button', class: 'btn primary', disabled: feedBusy, onClick: async () => {
+      feedBusy = true; render();
+      const r = await store.findFeed?.();
+      feedBusy = false;
+      if (r?.ok) { toast(`已开启，读到 ${r.feed?.count ?? 0} 个要交的事项`); render(); return; }
+      toast(r?.code === 'NOT_FOUND' ? '没能自动开启，在设置里可以手动贴链接' : `没开成：${r?.error || ''}`);
+      openSettings('account');
+    } }, feedBusy ? '正在开启…' : '开启'),
+    h('button', { type: 'button', class: 'btn', onClick: dismiss }, '不用了')));
+}
+
 function renderPlan(byCourse, ctx) {
   const { now, colors, names } = ctx;
   const box = $('planBox');
@@ -735,18 +759,23 @@ function renderPlan(byCourse, ctx) {
     onDetail: () => (top.custom ? customDialog(top) : showDetail(top, ctx)),
     onDone: () => setDone(top, true)
   });
+  // 大卡片放"最近要交的那一件"：今日计划按紧急 + 重要排，考试 / 展示会提前一周排进来，
+  // 但卡片上写的是"现在最该做"，放一个比别的作业晚交的展示会让人以为看错了——所以这里只按截止时间挑
+  const next = byCourse.filter((it) => !isDone(it, state.overrides) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
+  const nearest = [...plan, ...(next ? [next] : [])].sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0] || null;
   if (!plan.length) {
     // 这几天没有要赶的：大卡片照样在，放"下一件要交的"，让人知道接下来是什么
-    const next = byCourse.filter((it) => !isDone(it, state.overrides) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
     if (!next) { fill(box, h('section', { class: 'plan empty-plan', 'aria-label': '今日计划' }, head)); return; }
     fill(box, h('section', { class: 'plan has-hero', 'aria-label': '今日计划' }, heroOf(next, '不急 · 下一件要交的'),
       h('div', { class: 'plan-next' }, h('span', { class: 'plan-done small', 'aria-hidden': 'true' }, icon(I.check, 14)), h('strong', {}, '这几天没有要赶的'),
         h('span', { class: 'muted' }, `接下来 3 天没有截止事项${doneToday ? `，今天已完成 ${doneToday} 件` : ''}。`))));
     return;
   }
-  const top = plan[0];
-  const hero = heroOf(top);
-  const rows = shown.slice(1, ui.planOpen ? undefined : MAX).map((it, i) => {
+  const top = nearest;
+  const inPlan = plan.some((it) => it.id === top.id);
+  const hero = heroOf(inPlan ? plan.find((it) => it.id === top.id) : top, inPlan ? undefined : '最近要交的');
+  const rest = plan.filter((it) => it.id !== top.id);
+  const rows = (ui.planOpen ? rest : rest.slice(0, MAX - 1)).map((it, i) => {
     const cc = colors[it.courseId] || '#888';
     return h('div', { class: 'plan-row' },
       h('span', { class: 'plan-rank', 'aria-hidden': 'true' }, String(i + 2)),
@@ -757,11 +786,11 @@ function renderPlan(byCourse, ctx) {
         h('div', { class: 'meta' }, h('span', { class: 'course-tag', style: `--cc:${cc}` }, names[it.courseId] || ''), h('span', {}, TYPE_LABEL[it.type] || '其他'))),
       h('span', { class: `chip ${it.reason.tone}` }, it.reason.text));
   });
-  const more = plan.length > MAX
-    ? h('button', { type: 'button', class: 'link-btn plan-more', onClick: () => { ui.planOpen = !ui.planOpen; saveUi(); render(); } }, ui.planOpen ? '收起' : `还有 ${plan.length - MAX} 件，全部展开`)
+  const more = rest.length > MAX - 1
+    ? h('button', { type: 'button', class: 'link-btn plan-more', onClick: () => { ui.planOpen = !ui.planOpen; saveUi(); render(); } }, ui.planOpen ? '收起' : `还有 ${rest.length - (MAX - 1)} 件，全部展开`)
     : null;
   fill(box, h('section', { class: 'plan has-hero', 'aria-label': '今日计划' }, hero,
-    rows.length ? h('div', { class: 'plan-next' }, h('strong', {}, '接下来'), h('span', { class: 'muted' }, `今日计划还有 ${plan.length - 1} 件 · 越急、越重要的越靠前`)) : null,
+    rows.length ? h('div', { class: 'plan-next' }, h('strong', {}, '接下来'), h('span', { class: 'muted' }, `今日计划还有 ${rest.length} 件 · 越急、越重要的越靠前`)) : null,
     rows.length ? h('div', { class: 'plan-list' }, ...rows) : null, more));
 }
 

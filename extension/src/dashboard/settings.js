@@ -107,7 +107,14 @@ function feedBox(c, ctx) {
           const r = await ctx.store.findFeed?.();
           b.disabled = false;
           toast(r?.ok ? `找到了，已开启（${r.feed?.count ?? 0} 个事项）` : r?.code === 'NOT_FOUND' ? '没自动找到，按下面的步骤复制一次链接' : `没开成：${r?.error || ''}`);
-        } }, '自动查找并开启')),
+        } }, '一键开启'),
+        h('button', { type: 'button', class: 'btn small', title: '开不了的时候，把这份记录发给开发者', onClick: async () => {
+          let log = '';
+          try { log = (await chrome.storage.local.get('feedLog')).feedLog || ''; } catch { /* 演示模式 */ }
+          if (!log) { toast('还没有记录，先点一次"一键开启"'); return; }
+          try { await navigator.clipboard.writeText(log); toast('已复制查找记录'); } catch { toast('复制不了'); }
+        } }, '复制查找记录')),
+        h('span', { class: 'muted small' }, '"一键开启"会在后台打开一下 Brightspace 的日历页，替你在日历设置里打开订阅（Enable Calendar Feeds），再把订阅链接交给服务器。'),
         h('details', { class: 'feed-steps' }, h('summary', {}, '自动找不到？自己复制一次（1 分钟）'),
           h('ol', {},
             h('li', {}, '打开 Brightspace，点顶部的 Calendar。'),

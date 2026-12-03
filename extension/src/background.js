@@ -11,6 +11,7 @@ import { gateState, isBlocking } from './lib/gate.js';
 import { withCustom } from './lib/custom.js';
 import { gradeSummary } from './lib/weighted.js';
 import { findFeed } from './lib/feedfind.js';
+import { scanCalendarFrame, clickCalendarControl } from './lib/feedpage.js';
 import { tr } from './lib/i18n.js';
 import { loadLang } from './lang.js';
 import { parseFirstNotes } from './lib/selfupdate.js';
@@ -695,30 +696,115 @@ async function pushHealth() {
 
 // 日历订阅：服务器拿着这个链接，电脑关着也能看到新作业 / 改了的截止时间。
 // 这里试着在 Brightspace 里自动找到链接并交给服务器；找不到（比如你还没在日历设置里打开订阅）就等用户自己贴。
-async function discoverFeed({ force = false } = {}) {
+// 第二种找法：开一个后台标签页，像人一样点 Subscribe，在弹出的对话框里读链接（不依赖具体地址）。
+// enable=true 时，如果日历设置里还没打开订阅，会替你勾上 Enable Calendar Feeds 并保存（只在你点了"开启"的时候才这样做）。
+async function findFeedInTab(ou, { enable = false, log = [] } = {}) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const url = `${BASE_URL}/d2l/le/calendar/${encodeURIComponent(ou)}`;
+  let tab;
+  try { tab = await chrome.tabs.create({ url, active: false }); } catch { const w = await chrome.windows.create({ url, focused: false, state: 'minimized' }); tab = w.tabs[0]; }
+  const run = async (func, args = []) => {
+    try { return (await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, args })).map((f) => f.result).filter(Boolean); } catch (e) { log.push(`脚本没跑成：${e.message}`); return []; }
+  };
+  const loaded = async (ms = 20000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await sleep(700);
+      let t;
+      try { t = await chrome.tabs.get(tab.id); } catch { return false; }
+      if (t.url && LOGIN_URL_RE.test(t.url)) throw new AuthRequiredError();
+      if (t.status === 'complete') return true;
+    }
+    return false;
+  };
+  // 扫所有 frame；找到链接就返回。每次都把看到的东西记进 log（方便排查）
+  const scan = async (step) => {
+    const frames = await run(scanCalendarFrame);
+    const feed = frames.find((f) => f.feed)?.feed || null;
+    log.push(`${step}：${frames.length} 个 frame；${frames.map((f) => `${f.top ? '主页面' : '内嵌'} ${f.path}${f.subscribe ? ' [Subscribe]' : ''}${f.settings ? ' [Settings]' : ''}${f.feedBox ? ` [订阅开关:${f.feedBox.checked ? '开' : '关'}]` : ''}${f.controls.length ? ` 按钮=${f.controls.join(' / ')}` : ''}`).join('；')}${feed ? '；找到链接' : ''}`);
+    return { frames, feed };
+  };
+  const click = async (kind) => { const r = (await run(clickCalendarControl, [kind]))[0] || null; log.push(`点 ${kind}：${r || '没找到'}`); return r; };
+  const waitFeed = async (step, tries = 6) => { for (let i = 0; i < tries; i++) { await sleep(1200); const r = await scan(`${step}（第 ${i + 1} 次）`); if (r.feed) return r.feed; } return null; };
+  try {
+    if (!(await loaded())) { log.push('日历页没加载完'); return null; }
+    await sleep(1200);
+    let { frames, feed } = await scan('打开日历页');
+    if (feed) return feed;
+    if (frames.some((f) => f.subscribe)) {
+      if (await click('subscribe')) { feed = await waitFeed('点了 Subscribe'); if (feed) return feed; }
+    } else if (!enable) {
+      log.push('页面上没有 Subscribe：多半是日历设置里还没打开订阅（Enable Calendar Feeds）');
+      return null;
+    }
+    if (!enable) return null;
+    // 打开订阅：Settings → 勾 Enable Calendar Feeds → Save
+    if (!(await click('settings'))) return null;
+    let st = null;
+    for (let i = 0; i < 6 && !st; i++) { await sleep(1200); st = (await run(clickCalendarControl, ['enable']))[0] || null; }
+    log.push(`勾 Enable Calendar Feeds：${st || '没找到这个选项'}`);
+    if (!st) return null;
+    await sleep(400);
+    if (!(await click('save'))) return null;
+    await sleep(2500);
+    try { await chrome.tabs.reload(tab.id); } catch { /* ignore */ }
+    await loaded();
+    await sleep(1500);
+    ({ frames, feed } = await scan('打开订阅后'));
+    if (feed) return feed;
+    if (frames.some((f) => f.subscribe) && (await click('subscribe'))) return await waitFeed('点了 Subscribe'); // 要 await：不然 finally 会先把标签页关了
+    return null;
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
+// 日历订阅：服务器拿着这个链接，电脑关着也能看到新作业 / 改了的截止时间。
+// 这里在 Brightspace 里自动找到链接并交给服务器。
+//   force：用户点了"开启"——允许替他在日历设置里打开订阅；不 force（同步后自动试）只找现成的，一天最多试一次
+let feedFinding = null;
+function discoverFeed(opts = {}) {
+  if (feedFinding) return feedFinding;
+  feedFinding = discoverFeedOnce(opts).finally(() => { feedFinding = null; });
+  return feedFinding;
+}
+async function discoverFeedOnce({ force = false } = {}) {
   const { cloud: c, data, feedTry } = await chrome.storage.local.get(['cloud', 'data', 'feedTry']);
   if (!c?.token || c.user?.verify?.status !== 'ok') return { ok: false, error: '要先登录课程助手账号' };
   if (!force && (c.feed?.on || (feedTry && Date.now() - feedTry.at < 24 * 3600 * 1000))) return { ok: !!c.feed?.on, skipped: true };
   const ou = data?.courses?.find((x) => /^\d+$/.test(String(x.id)))?.id;
   if (!ou) return { ok: false, error: '先同步一次，读到课程以后才能找' };
-  const fetchText = async (url) => {
-    const res = await fetch(url, { credentials: 'include', redirect: 'follow' });
-    if (!res.ok || LOGIN_URL_RE.test(res.url)) throw new Error(`HTTP ${res.status}`);
-    return res.text();
+  const log = [`${new Date().toISOString()} v${chrome.runtime.getManifest().version} ${force ? '手动' : '自动'}`];
+  const done = async (r) => {
+    await chrome.storage.local.set({ feedTry: { at: Date.now(), ok: !!r.ok, error: r.error || null }, feedLog: log.join('\n').replace(/token=[\w-]+/gi, 'token=***') });
+    return r;
   };
-  const found = await findFeed({ base: BASE_URL, orgUnitId: ou, fetchText });
-  if (!found.url) {
-    await chrome.storage.local.set({ feedTry: { at: Date.now(), ok: false } });
-    return { ok: false, code: 'NOT_FOUND', error: '没在 Brightspace 里找到订阅链接' };
-  }
+  let url = null;
   try {
-    const out = await cloud.updateProfile(c.server, c.token, { calFeed: found.url });
-    const { cloud: cur } = await chrome.storage.local.get('cloud');
-    await chrome.storage.local.set({ cloud: { ...(cur || c), feed: out.feed || null }, feedTry: { at: Date.now(), ok: true } });
-    return { ok: true, feed: out.feed };
+    const fetchText = async (u) => {
+      const res = await fetch(u, { credentials: 'include', redirect: 'follow' });
+      log.push(`直接读 ${u.replace(BASE_URL, '')} → ${res.status}${LOGIN_URL_RE.test(res.url) ? '（跳到登录）' : ''}`);
+      if (!res.ok || LOGIN_URL_RE.test(res.url)) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    };
+    url = (await findFeed({ base: BASE_URL, orgUnitId: ou, fetchText })).url;
+    if (url) log.push('直接读到了链接');
+    else url = await withHelperScope(() => findFeedInTab(ou, { enable: force, log }));
   } catch (e) {
-    await chrome.storage.local.set({ feedTry: { at: Date.now(), ok: false, error: e.message } });
-    return { ok: false, error: e.message };
+    log.push(`出错：${e?.message || e}`);
+    if (e instanceof AuthRequiredError) return done({ ok: false, code: 'AUTH', error: '要先登录 Brightspace' });
+  }
+  if (!url) return done({ ok: false, code: 'NOT_FOUND', error: '没在 Brightspace 里找到订阅链接' });
+  if (url.startsWith('//')) url = `https:${url}`; else if (url.startsWith('/')) url = `${BASE_URL}${url}`;
+  try {
+    const out = await cloud.updateProfile(c.server, c.token, { calFeed: url });
+    const { cloud: cur } = await chrome.storage.local.get('cloud');
+    await chrome.storage.local.set({ cloud: { ...(cur || c), feed: out.feed || null } });
+    log.push(`已交给服务器，读到 ${out.feed?.count ?? 0} 个事项`);
+    return done({ ok: true, feed: out.feed });
+  } catch (e) {
+    log.push(`服务器没收下：${e.message}`);
+    return done({ ok: false, error: e.message });
   }
 }
 
