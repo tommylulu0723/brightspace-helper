@@ -9,6 +9,7 @@ import { unreadCount } from './lib/feed.js';
 import { VERSION_NOTES, REQUIRE_LOGIN } from './config.js';
 import { gateState, isBlocking } from './lib/gate.js';
 import { withCustom } from './lib/custom.js';
+import { gradeSummary } from './lib/weighted.js';
 import { tr } from './lib/i18n.js';
 import { loadLang } from './lang.js';
 import { parseFirstNotes } from './lib/selfupdate.js';
@@ -650,7 +651,10 @@ async function cloudSync({ pushSnapshot = true } = {}) {
         settings: publicSettings(merged.settings, merged.settingsTs), settingsAt: merged.settingsAt
       };
       if (pushSnapshot && st.data) {
-        body.snapshot = compactSnapshot(withCustom(st.data, merged.settings)); // 自己添加的也上传：手机网页和提醒邮件都能看到
+        const { syllabus = {} } = await chrome.storage.local.get('syllabus');
+        let gradeSum = {};
+        try { gradeSum = gradeSummary({ data: st.data, settings: merged.settings }, syllabus); } catch (e) { console.warn('gradeSummary', e); }
+        body.snapshot = compactSnapshot(withCustom(st.data, merged.settings), { gradeSummary: gradeSum }); // 自己添加的也上传：手机网页和提醒邮件都能看到
         body.snapshotAt = Date.parse(st.data.lastSync) || Date.now();
       }
       await cloud.putState(c.server, c.token, body);

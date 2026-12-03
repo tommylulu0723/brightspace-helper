@@ -1,8 +1,11 @@
 // 自动找每门课的 syllabus → 读出各部分权重 → 成绩页显示加权成绩。
 // 读文件都在本机完成（PDF 用自带的 pdf.js，Word 直接解压），不上传任何内容。
 import { htmlToPlain, gradeTone } from '../lib/extras.js';
-import { syllabusCandidates, parseWeights, matchItems, weightedGrade, neededFor, bsWeighted, linksIn } from '../lib/syllabus.js';
+import { syllabusCandidates, parseWeights, matchItems, neededFor, linksIn } from '../lib/syllabus.js';
 import { h, icon, I, toast } from './ui.js';
+import { courseWeighted } from '../lib/weighted.js';
+
+export { courseWeighted };
 
 // 读取逻辑每改进一次就加一：以前自动读到的结果会重新读一遍
 const PARSER_V = 8;
@@ -286,45 +289,6 @@ export async function autoReadSyllabi(store, state, { force = null } = {}) {
       await store.set({ syllabus: { ...fresh, [c.id]: res } });
     }
   } finally { autoRunning = false; }
-}
-
-// ---------------- 算这门课的加权成绩 ----------------
-/**
- * 返回 { result, mode, cats, assign, confirmed, syl }
- *   mode: 'manual'（你确认 / 改过的权重）| 'bs'（Brightspace 成绩册自带权重）| 'syllabus'（自动读到、待确认）| null
- */
-export function courseWeighted(state, courseId, syllabus = {}) {
-  const items = state.data?.grades?.[courseId]?.items || [];
-  const saved = state.settings?.weights?.[courseId];
-  const syl = syllabus[courseId] || null;
-  const hints = gradeHints(state, courseId, items);
-  // 你只改了某几项的归类、还没确认权重：权重继续跟着 syllabus 走
-  const auto = syl?.status === 'found' && syl.cats?.length ? syl.cats : null;
-  if (saved?.cats?.length && (saved.confirmed !== false || !auto)) return { mode: 'manual', cats: saved.cats, assign: saved.assign || {}, confirmed: saved.confirmed !== false, syl, hints, result: weightedGrade(saved.cats, items, saved.assign || {}, hints) };
-  const bs = bsWeighted(items);
-  if (bs && !saved) return { mode: 'bs', cats: null, assign: {}, confirmed: true, syl, hints, result: bs };
-  if (auto) {
-    // 类别没变（名字一样）时，之前手动改的归类继续有效
-    const same = saved?.cats?.length === auto.length && saved.cats.every((c, i) => c.name === auto[i].name);
-    const assign = same ? saved.assign || {} : {};
-    return { mode: 'syllabus', cats: auto, assign, confirmed: false, syl, hints, result: weightedGrade(auto, items, assign, hints) };
-  }
-  return { mode: null, cats: null, assign: {}, confirmed: false, syl, hints, result: null };
-}
-
-/** 成绩册里的每一项，在 Brightspace 里是作业箱还是测验（按名字对上的才算） */
-function gradeHints(state, courseId, items) {
-  const key = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
-  const kinds = new Map();
-  for (const it of state.data?.items || []) {
-    if (String(it.courseId) !== String(courseId)) continue;
-    const src = it.source || String(it.id || '').split(':')[0];
-    if (src === 'dropbox') kinds.set(key(it.title), 'assignment');
-    else if (src === 'quiz' && !kinds.has(key(it.title))) kinds.set(key(it.title), 'quiz');
-  }
-  const out = {};
-  for (const g of items) { const k = kinds.get(key(g.name)); if (k) out[g.id] = k; }
-  return out;
 }
 
 /**

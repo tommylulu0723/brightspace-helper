@@ -285,6 +285,7 @@ const D = [
   ['{}比较忙，提前安排一下。', '{} looks busy — plan ahead.'], ['最多的一天是{}（{} 项）。', 'Busiest day: {0} ({1}).'],
   ['现在最该做', 'Do this now'], ['复习讲义 · {} 份', 'Review lectures · {}'], ['这门课还没有读到讲义', 'No lecture files found for this course yet'], ['全部讲义 →', 'All lectures →'], ['打开课件库 →', 'Open files →'], ['考试倒计时', 'Exam countdown'], ['{} 场', '{} exams'], ['· 只显示最近 {} 场', '· showing the next {}'], ['往前', 'Previous'], ['往后', 'Next'], ['回到本周', 'This week'], ['回到本月', 'This month'], ['{} 月 {} 日 – {} 日', '{0}/{1} – {0}/{2}'], ['{} 月 {} 日 – {} 月 {} 日', '{0}/{1} – {2}/{3}'], ['这一周没有待完成的事项。', 'Nothing open this week.'], ['{} 项待完成', '{} open'], ['{} 项待完成 · {}扎堆', '{0} open · busy on {1}'], ['点某一天，下面会列出那天的事项。', 'Click a day to list its items below.'], ['这天没有截止的事项。', 'Nothing due this day.'], ['显示方式', 'View'], ['今日计划还有 {} 件 · 越急、越重要的越靠前', '{} more in today’s plan · most urgent and important first'], ['外观：{}', 'Theme: {}'], ['樱花', 'Sakura'], ['海盐', 'Sea salt'], ['极夜', 'Midnight'], ['换个颜色', 'Change color'], ['换颜色：{}', 'Change color: {}'], ['颜色：{}', 'Color: {}'], ['共 {} 门 · 最多同步 25 门 · 点课程左边的色块可以换颜色', '{} total · up to 25 synced · click a course’s color tile to change it'],
   ['不急 · 下一件要交的', 'No rush · next up'], ['接下来 3 天没有截止事项。', 'Nothing due in the next 3 days.'], ['接下来 3 天没有截止事项，今天已完成 {} 件。', 'Nothing due in the next 3 days; {} done today.'],
+  ['现在最该做 · 今日计划共 {} 件', 'Do this now · {} in today’s plan'], ['成绩还没传过来', 'Grades haven’t arrived yet'], ['电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩和 GPA。', 'Once the extension on your computer updates to 1.12.2 and syncs, your course grades and GPA show up here.'], ['老师公布的总成绩', 'Final grade posted by the instructor'], ['按你确认的权重', 'Using the weights you confirmed'], ['按成绩册的权重', 'Using the gradebook’s weights'], ['按 syllabus 的权重', 'Using the syllabus weights'], ['得分率（没算权重）', 'Points earned (unweighted)'], ['按最常见的分数线估算，正式 GPA 以 Albert 为准。学分和计不计入在电脑上改。', 'Estimated with the most common cutoffs; Albert has your official GPA. Change credits and what counts on your computer.'], ['{} 项成绩', '{} grades'], ['不计入 GPA', 'Not in GPA'], ['还没有课程', 'No courses yet'], ['本学期', 'This term'], ['勾选完成会同步回电脑上的插件。', 'Ticking items off syncs back to the extension on your computer.'], ['Android：Chrome 菜单 →"添加到主屏幕"。', 'Android: Chrome menu → Add to Home screen.'],
   ['显示全部日期', 'Show all days'], ['这天没有截止的事项', 'Nothing due this day'], ['{}/{}', '{0}/{1}'],
   [' · 只看 {} 月 {} 日', ' · only {0}/{1}'], ['只看 {} 月 {} 日', 'only {0}/{1}'],
   ['有新版本时会自动更新，不用重新安装。', 'New versions install automatically — no reinstalling.'],
@@ -437,7 +438,7 @@ const words = [...exact.entries()].filter(([zh]) => zh.length <= 6).sort((a, b) 
 const SINGULAR = {
   items: 'item', days: 'day', files: 'file', courses: 'course', deadlines: 'deadline', requests: 'request', notes: 'note',
   attachments: 'attachment', downloads: 'download', tasks: 'task', lectures: 'lecture', pts: 'pt', minutes: 'minute',
-  hours: 'hour', exams: 'exam', attempts: 'attempt', messages: 'message', updates: 'update', submissions: 'submission', modules: 'module'
+  hours: 'hour', exams: 'exam', grades: 'grade', attempts: 'attempt', messages: 'message', updates: 'update', submissions: 'submission', modules: 'module'
 };
 
 function single(s, depth, onlyDot = false) {

@@ -50,6 +50,14 @@ await test('快照去掉下载地址和判断依据，体积更小', () => {
   assert.ok(!('signals' in s.items[0]));
   assert.ok(!('download' in s.materials[1].modules[0].topics[0]));
 });
+await test('快照带上成绩（不带评语）和算好的成绩小结', () => {
+  const s = compactSnapshot({
+    lastSync: 'x', courses: [], items: [],
+    grades: { 1: { final: null, items: [{ id: 'g', name: 'Lab 1', num: 9, den: 10, pct: 90, feedback: true, wn: 4.5, wd: 5 }] } }
+  }, { gradeSummary: { 1: { pct: 90, src: 'avg' } } });
+  assert.deepEqual(s.grades[1].items[0], { id: 'g', name: 'Lab 1', displayed: undefined, num: 9, den: 10, pct: 90, date: undefined });
+  assert.equal(s.gradeSummary[1].pct, 90);
+});
 await test('服务器地址规范化', () => {
   assert.equal(normalizeServer('study.example.com/'), 'https://study.example.com');
   assert.equal(normalizeServer('http://1.2.3.4:3100/m/'), 'http://1.2.3.4:3100');

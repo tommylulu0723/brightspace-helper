@@ -2,6 +2,7 @@ import { TYPE_LABEL, courseColorMap, isDone, formatDue, formatRelative, formatAg
 import { isDoneStatus } from '/lib/merge.js';
 import { buildPlan } from '/lib/plan.js';
 import { setLang, getLang, guessLang, translatePage } from '/lib/i18n.js';
+import { computeGpa } from '/lib/gpa.js';
 
 // 语言：账号里存的 > 这台设备上次选的 > 浏览器语言
 // 网址里的 ?lang= 优先：iPad / iPhone 添加到主屏幕后 localStorage 有时存不住，
@@ -156,65 +157,185 @@ async function toggle(it) {
   try { await api('PUT', '/api/state', { overrides: ov, overridesAt: state.overridesAt }); } catch (e) { toast(`没保存上：${e.message}`); }
 }
 
+// ---------------- 页面：待办 / 成绩 / 我的 ----------------
+const L = (zh, en) => (getLang() === 'en' ? en : zh);
+const PAGES = ['todo', 'grades', 'me'];
+let page = 'todo';
+try { const p = localStorage.getItem('ch_page'); if (PAGES.includes(p)) page = p; } catch { /* ignore */ }
+let doneOpen = false;      // "已完成"默认收起
+const gradeOpen = new Set(); // 成绩页里展开了哪几门课
+function setPage(p) {
+  page = p;
+  try { localStorage.setItem('ch_page', p); } catch { /* ignore */ }
+  window.scrollTo(0, 0);
+  render();
+}
+{
+  const label = { todo: L('待办', 'To do'), grades: L('成绩', 'Grades'), me: L('我的', 'Me') };
+  for (const b of document.querySelectorAll('#mtabs button')) {
+    b.querySelector('span').textContent = label[b.dataset.page];
+    b.addEventListener('click', () => setPage(b.dataset.page));
+  }
+}
+
+// 主题跟账号里的设置走（电脑上选了哪套，手机也是哪套）
+const THEMES = ['light', 'dark', 'sakura', 'ocean', 'midnight'];
+function applyTheme(t) {
+  if (!THEMES.includes(t)) return;
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('ch_theme', t); } catch { /* ignore */ }
+}
+
+const initials = (name) => String(name || '').split(/\s+/).filter((w) => /^[A-Za-z一-鿿]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
+const fmtNum = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+
+function bigSpan(ms) {
+  const a = Math.abs(ms);
+  if (a < 3600e3) return [String(Math.max(1, Math.round(a / 60000))), L('分钟', 'min')];
+  if (a < 48 * 3600e3) return [String(Math.floor(a / 3600e3)), L('小时', 'h')];
+  return [String(Math.floor(a / 86400e3)), L('天', 'd')];
+}
+
 function render() {
   const now = new Date();
   const snap = state?.snapshot;
   const ov = state?.overrides || {};
+  applyTheme(state?.settings?.theme);
+  for (const b of document.querySelectorAll('#mtabs button')) b.setAttribute('aria-current', String(b.dataset.page === page));
+  $('pageTodo').hidden = page !== 'todo';
+  $('pageGrades').hidden = page !== 'grades';
+  $('pageMe').hidden = page !== 'me';
   $('hello').textContent = `${snap?.user?.name?.split(' ')[0] || state.me.name}，${now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好'}`;
   $('synced').textContent = snap?.lastSync ? `插件 ${formatAgo(snap.lastSync, now)}同步` : '电脑上的插件还没同步过';
+  renderMe();
+  renderRemind();
   if (!snap) {
     $('stats').replaceChildren();
     $('courses').replaceChildren();
-    $('list').replaceChildren(h('div', { class: 'empty' }, '还没有数据。在电脑的 Chrome 插件里登录同一个账号并同步一次，这里就能看到了。'));
+    $('plan').hidden = true;
+    const empty = () => h('div', { class: 'empty' }, '还没有数据。在电脑的 Chrome 插件里登录同一个账号并同步一次，这里就能看到了。');
+    $('list').replaceChildren(empty());
+    $('pageGrades').replaceChildren(empty());
     return;
   }
-  const courses = snap.courses || [];
-  const colors = courseColorMap(courses, state.settings?.courseColors);
-  const names = Object.fromEntries(courses.map((c) => [c.id, c.name]));
   const hidden = new Set(state.settings?.hiddenCourseIds || []);
-  const items = (snap.items || []).filter((it) => names[it.courseId] && !hidden.has(it.courseId) && (course === 'all' || it.courseId === course));
+  const courses = (snap.courses || []).filter((c) => !hidden.has(c.id));
+  const colors = courseColorMap(snap.courses || [], state.settings?.courseColors);
+  const names = Object.fromEntries(courses.map((c) => [c.id, c.name]));
+  if (course !== 'all' && !names[course]) course = 'all';
+  if (page === 'grades') { renderGrades(snap, courses, colors); return; }
+  if (page !== 'todo') return;
+
+  const items = (snap.items || []).filter((it) => names[it.courseId] && (course === 'all' || it.courseId === course));
   const s = stats(items, now, ov);
   $('stats').replaceChildren(
     h('div', { class: 'mstat' }, h('b', {}, s.open), h('span', {}, '未完成')),
     h('div', { class: 'mstat warn' }, h('b', {}, s.soon), h('span', {}, '7 天内')),
-    h('div', { class: 'mstat danger' }, h('b', {}, s.overdue), h('span', {}, '确认逾期')));
-  $('courses').replaceChildren(...[{ id: 'all', name: '全部' }, ...courses.filter((c) => !hidden.has(c.id))].map((c) =>
-    h('button', { type: 'button', 'aria-pressed': String(course === c.id), onClick: () => { course = c.id; render(); } }, c.name)));
+    h('div', { class: `mstat${s.overdue ? ' danger' : ''}` }, h('b', {}, s.overdue), h('span', {}, '确认逾期')));
+  $('courses').replaceChildren(...[{ id: 'all', name: '全部' }, ...courses].map((c) =>
+    h('button', { type: 'button', 'aria-pressed': String(course === c.id), style: c.id === 'all' ? null : `--cc:${colors[c.id]}`, onClick: () => { course = c.id; render(); } },
+      c.id === 'all' ? null : h('i', { class: 'dot' }), h('span', { 'data-no-tr': c.id === 'all' ? null : '' }, c.name))));
   renderPlan(items, now, ov, colors, names);
-  renderRemind();
-  const groups = groupItems(items, now, ov).filter((g) => g.id !== 'donePast' || g.items.length <= 30);
-  if (!groups.length) { $('list').replaceChildren(h('div', { class: 'empty' }, '没有待办')); return; }
-  $('list').replaceChildren(...groups.map((g) => h('section', {},
-    h('div', { class: 'ghead' }, h('h2', { class: g.id === 'overdue' ? 'danger' : '' }, g.label), h('span', {}, `${g.items.length} 项`)),
-    h('div', { class: 'gcard' }, ...g.items.map((it) => {
-      const done = isDone(it, ov);
-      const grp = groupOf(it, now, done);
-      const tone = done ? 'neutral' : grp === 'overdue' ? 'danger' : grp === 'today' || grp === 'tomorrow' ? 'warn' : 'neutral';
-      const cc = colors[it.courseId];
-      return h('div', { class: `mrow${done ? ' done' : ''}` },
-        h('button', { type: 'button', class: 'check', style: `--cc:${cc}`, 'aria-pressed': String(done), 'aria-label': `${done ? '标为未完成' : '标记完成'}：${it.title}`, onClick: () => toggle(it) }, CHECK_SVG()),
-        h('div', { class: 'mbody' },
-          it.url ? h('a', { class: 'mtitle', href: it.url, target: '_blank', rel: 'noopener' }, it.title) : h('span', { class: 'mtitle' }, it.title),
-          h('div', { class: 'mmeta' },
-            h('span', { class: 'course-tag', style: `--cc:${cc}` }, names[it.courseId]),
-            h('span', {}, TYPE_LABEL[it.type] || ''),
-            h('span', { class: `chip ${tone}` }, formatDue(it.due, now)),
-            done || grp === 'unverified' ? null : h('span', {}, formatRelative(it.due, now)))));
-    })))));
+
+  const row = (it) => {
+    const done = isDone(it, ov);
+    const grp = groupOf(it, now, done);
+    const tone = done ? '' : grp === 'overdue' ? 'danger' : grp === 'today' || grp === 'tomorrow' ? 'warn' : '';
+    const cc = colors[it.courseId];
+    return h('div', { class: `mrow${done ? ' done' : ''}` },
+      h('button', { type: 'button', class: 'check', style: `--cc:${cc}`, 'aria-pressed': String(done), 'aria-label': `${done ? '标为未完成' : '标记完成'}：${it.title}`, onClick: () => toggle(it) }, CHECK_SVG()),
+      h('div', { class: 'mbody' },
+        it.url ? h('a', { class: 'mtitle', href: it.url, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, it.title) : h('span', { class: 'mtitle', 'data-no-tr': '' }, it.title),
+        h('div', { class: 'mmeta' },
+          course === 'all' ? h('span', { class: 'mcourse', style: `--cc:${cc}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[it.courseId])) : null,
+          h('span', { class: 'mtype' }, TYPE_LABEL[it.type] || ''))),
+      h('div', { class: `mdue ${tone}` },
+        h('b', {}, formatDue(it.due, now)),
+        done || grp === 'unverified' ? null : h('span', {}, formatRelative(it.due, now))));
+  };
+  const open = items.filter((it) => !isDone(it, ov));
+  const done = items.filter((it) => isDone(it, ov)).sort((a, b) => Date.parse(b.due) - Date.parse(a.due)).slice(0, 30);
+  const groups = groupItems(open, now, ov);
+  $('list').replaceChildren(
+    ...(groups.length ? groups.map((g) => h('section', {},
+      h('div', { class: 'ghead' }, h('h2', { class: g.id === 'overdue' ? 'danger' : '' }, g.label), h('span', {}, `${g.items.length} 项`)),
+      h('div', { class: 'gcard' }, ...g.items.map(row)))) : [h('div', { class: 'empty' }, '没有待办')]),
+    done.length ? h('section', {},
+      h('button', { type: 'button', class: 'ghead gtoggle', 'aria-expanded': String(doneOpen), onClick: () => { doneOpen = !doneOpen; render(); } },
+        h('h2', {}, '已完成'), h('span', {}, `${done.length} 项`), h('span', { class: 'chev', 'aria-hidden': 'true', 'data-no-tr': '' }, doneOpen ? '▾' : '▸')),
+      doneOpen ? h('div', { class: 'gcard' }, ...done.map(row)) : null) : null);
 }
 
+// 最上面只放一件：现在最该做的；这几天没有要赶的就放下一件要交的
 function renderPlan(items, now, ov, colors, names) {
   const plan = buildPlan(items, now, ov);
+  const next = plan[0] || items.filter((it) => !isDone(it, ov) && Date.parse(it.due) > now.getTime()).sort((a, b) => Date.parse(a.due) - Date.parse(b.due))[0];
   const box = $('plan');
-  box.hidden = !plan.length;
-  if (!plan.length) return;
-  box.replaceChildren(
-    h('div', { class: 'ghead' }, h('h2', {}, '今日计划'), h('span', {}, `先做这 ${Math.min(plan.length, 5)} 件`)),
-    h('div', { class: 'gcard' }, ...plan.slice(0, 5).map((it, i) => h('div', { class: 'prow' },
-      h('span', { class: 'pnum', style: `--cc:${colors[it.courseId]}` }, i + 1),
-      h('div', { class: 'mbody' },
-        it.url ? h('a', { class: 'mtitle', href: it.url, target: '_blank', rel: 'noopener' }, it.title) : h('span', { class: 'mtitle' }, it.title),
-        h('div', { class: 'mmeta' }, h('span', { class: 'course-tag', style: `--cc:${colors[it.courseId]}` }, names[it.courseId]), h('span', { class: `chip ${it.reason.tone}` }, it.reason.text)))))));
+  box.hidden = !next;
+  if (!next) return;
+  const ms = Date.parse(next.due) - now.getTime();
+  const [n, unit] = bigSpan(ms);
+  const tone = ms < 0 ? 'danger' : ms < 24 * 3600e3 ? 'warn' : '';
+  const cc = colors[next.courseId];
+  box.replaceChildren(h('div', { class: 'mhero', style: `--cc:${cc}` },
+    h('div', { class: 'mbody' },
+      h('span', { class: 'mkicker' }, plan.length ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : '不急 · 下一件要交的'),
+      next.url ? h('a', { class: 'mhero-title', href: next.url, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, next.title) : h('span', { class: 'mhero-title', 'data-no-tr': '' }, next.title),
+      h('div', { class: 'mmeta' },
+        h('span', { class: 'mcourse', style: `--cc:${cc}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[next.courseId])),
+        h('span', {}, formatDue(next.due, now)))),
+    h('div', { class: `mclock ${tone}`, 'data-no-tr': '' }, h('span', {}, ms < 0 ? L('已逾期', 'Overdue') : L('还剩', 'Left')), h('b', {}, n), h('span', {}, unit))));
+}
+
+// ---------------- 成绩 ----------------
+function renderGrades(snap, courses, colors) {
+  const box = $('pageGrades');
+  const grades = snap.grades;
+  const sum = snap.gradeSummary || {};
+  if (!grades) {
+    box.replaceChildren(h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩和 GPA。'));
+    return;
+  }
+  const cfg = state.settings?.gpa || {};
+  const list = courses.filter((c) => !c.mine && c.id !== '__mine');
+  const rows = list.map((c) => {
+    const g = grades[c.id];
+    const x = sum[c.id] || {};
+    return { id: c.id, pct: x.pct ?? g?.final?.pct ?? null, displayed: g?.final?.displayed, credits: cfg.credits?.[c.id] ?? x.credits ?? 4, off: !!cfg.exclude?.[c.id] };
+  });
+  const gpa = computeGpa(rows, cfg.prior);
+  const SRC = { final: '老师公布的总成绩', manual: '按你确认的权重', bs: '按成绩册的权重', syllabus: '按 syllabus 的权重', avg: '得分率（没算权重）' };
+  const head = gpa.rows.some((r) => r.letter) ? h('div', { class: 'mgpa' },
+    h('div', { class: 'mgpa-main' }, h('span', {}, gpa.hasPrior ? '预估累计 GPA' : '预估 GPA（本学期）'), h('b', { 'data-no-tr': '' }, (gpa.cumulative ?? 0).toFixed(2))),
+    gpa.hasPrior && gpa.term != null ? h('div', { class: 'mgpa-side' }, h('span', {}, '本学期'), h('b', { 'data-no-tr': '' }, gpa.term.toFixed(2))) : null,
+    h('p', {}, '按最常见的分数线估算，正式 GPA 以 Albert 为准。学分和计不计入在电脑上改。')) : null;
+  const cards = list.map((c, i) => {
+    const g = grades[c.id];
+    const x = sum[c.id] || {};
+    const r = gpa.rows[i];
+    const pct = rows[i].pct;
+    const items = g?.items || [];
+    const open = gradeOpen.has(c.id);
+    const sub = !items.length && pct == null ? '还没有出分' : [SRC[x.src] || null, `${items.length} 项成绩`, r.letter && !r.counted ? '不计入 GPA' : null].filter(Boolean).join(' · ');
+    return h('div', { class: `gcard mgrade${open ? ' open' : ''}` },
+      h('button', { type: 'button', class: 'mgrade-head', 'aria-expanded': String(open), disabled: !items.length, onClick: () => { if (open) gradeOpen.delete(c.id); else gradeOpen.add(c.id); render(); } },
+        h('span', { class: 'mavatar', style: `--cc:${colors[c.id]}`, 'data-no-tr': '' }, initials(c.name)),
+        h('span', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, c.name), h('span', { class: 'mmeta' }, sub)),
+        h('span', { class: 'mscore', 'data-no-tr': '' }, h('b', {}, pct == null ? '—' : `${Math.round(pct * 10) / 10}%`), r.letter ? h('span', {}, r.letter) : null),
+        items.length ? h('span', { class: 'chev', 'aria-hidden': 'true', 'data-no-tr': '' }, open ? '▾' : '▸') : null),
+      open ? h('div', { class: 'mgrade-items' }, ...items.map((it) => h('div', { class: 'mgi' },
+        h('span', { class: 'mgi-name', 'data-no-tr': '' }, it.name),
+        h('span', { class: 'mgi-score', 'data-no-tr': '' }, it.num != null && it.den ? `${fmtNum(it.num)} / ${fmtNum(it.den)}` : it.displayed || ''),
+        h('b', { class: 'mgi-pct', 'data-no-tr': '' }, it.pct != null ? `${Math.round(it.pct)}%` : '')))) : null);
+  });
+  box.replaceChildren(head, ...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
+}
+
+// ---------------- 我的 ----------------
+function renderMe() {
+  $('meBox').replaceChildren(
+    h('span', { class: 'mavatar big', 'data-no-tr': '' }, initials(state.me.name)),
+    h('div', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, state.me.name), h('span', { class: 'mmeta', 'data-no-tr': '' }, state.me.email)));
 }
 
 function renderRemind() {
@@ -237,9 +358,15 @@ function renderRemind() {
 function showLocked(msg) {
   $('auth').hidden = true;
   $('app').hidden = false;
-  for (const id of ['stats', 'courses', 'list', 'remind']) $(id).replaceChildren();
+  for (const id of ['stats', 'courses', 'list', 'remind', 'pageGrades']) $(id).replaceChildren();
   $('remind').hidden = true;
   $('plan').hidden = true;
+  // 还不能用的时候只留"我的"（里面有退出登录）
+  $('pageTodo').hidden = true;
+  $('pageGrades').hidden = true;
+  $('pageMe').hidden = false;
+  $('mtabs').hidden = true;
+  if (state?.me) renderMe();
   $('hello').textContent = state?.me?.name || '课程助手';
   $('synced').textContent = '';
   const l = $('locked');
@@ -272,6 +399,7 @@ async function start() {
   $('locked').hidden = true;
   $('auth').hidden = true;
   $('app').hidden = false;
+  $('mtabs').hidden = false;
   render();
 }
 

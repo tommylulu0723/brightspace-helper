@@ -11,8 +11,9 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/shared.css">
-<link rel="stylesheet" href="m.css?v=5">
+<link rel="stylesheet" href="m.css?v=7">
 </head>
 <body>
 <div id="auth" class="auth" hidden>
@@ -56,23 +57,39 @@
 
 <div id="app" hidden>
   <header class="mtop">
-    <div>
-      <div class="hello" id="hello"></div>
-      <div class="synced" id="synced"></div>
-    </div>
-    <div class="top-actions"><div class="lang-switch" data-no-tr><button type="button" data-lang="zh">中文</button><button type="button" data-lang="en">EN</button></div>
-    <button id="logoutBtn" class="btn small" type="button">退出</button></div>
+    <div class="hello" id="hello"></div>
+    <div class="synced" id="synced"></div>
   </header>
   <div id="announce" class="announce" hidden></div>
   <div id="locked" class="locked-box" hidden></div>
-  <section id="plan" class="mplan" hidden></section>
-  <div class="mstats" id="stats"></div>
-  <div class="mcourses" id="courses" role="group" aria-label="按课程筛选"></div>
-  <main id="list" class="mlist"></main>
-  <div id="remind" class="mremind"></div>
-  <p class="foot" id="installTip">iPhone / iPad：在 Safari 里点"分享"→"添加到主屏幕"，用起来就像 App。<br>Android：Chrome 菜单 →"添加到主屏幕"。勾选完成会同步回电脑上的插件。</p>
+
+  <div id="pageTodo" class="mpage">
+    <div class="mstats" id="stats"></div>
+    <section id="plan" class="mplan" hidden></section>
+    <div class="mcourses" id="courses" role="group" aria-label="按课程筛选"></div>
+    <main id="list" class="mlist"></main>
+  </div>
+
+  <div id="pageGrades" class="mpage" hidden></div>
+
+  <div id="pageMe" class="mpage" hidden>
+    <div id="meBox" class="mcard"></div>
+    <div class="mcard mset">
+      <div class="mset-row"><b>语言</b><div class="lang-switch" data-no-tr><button type="button" data-lang="zh">中文</button><button type="button" data-lang="en">EN</button></div></div>
+    </div>
+    <div id="remind" class="mcard mremind"></div>
+    <p class="foot" id="installTip">iPhone / iPad：在 Safari 里点"分享"→"添加到主屏幕"，用起来就像 App。<br>Android：Chrome 菜单 →"添加到主屏幕"。</p>
+    <p class="foot">勾选完成会同步回电脑上的插件。</p>
+    <button id="logoutBtn" class="btn" type="button">退出登录</button>
+  </div>
+
+  <nav class="mtabs" id="mtabs" aria-label="页面">
+    <button type="button" data-page="todo" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="M4 6h.01"/><path d="M4 12h.01"/><path d="M4 18h.01"/></svg><span></span></button>
+    <button type="button" data-page="grades" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg><span></span></button>
+    <button type="button" data-page="me" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span></span></button>
+  </nav>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="m.js?v=6"></script>
+<script type="module" src="m.js?v=7"></script>
 </body>
 </html>

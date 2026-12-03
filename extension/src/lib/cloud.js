@@ -67,7 +67,8 @@ export const cloud = {
 };
 
 /** 给服务器的快照：去掉下载地址等只在本机有用的东西，控制体积 */
-export function compactSnapshot(data) {
+/** extra: 额外带上的小块数据（现在是 gradeSummary：每门课算好的当前成绩） */
+export function compactSnapshot(data, extra = {}) {
   if (!data) return null;
   const materials = {};
   for (const [cid, m] of Object.entries(data.materials || {})) {
@@ -85,7 +86,13 @@ export function compactSnapshot(data) {
     courses: data.courses,
     allCourses: data.allCourses,
     items: (data.items || []).map(({ signals, ...rest }) => rest),
-    materials
+    materials,
+    // 成绩：手机网页的"成绩"页用。只带名字和分数，不带老师的评语
+    grades: Object.fromEntries(Object.entries(data.grades || {}).map(([cid, g]) => [cid, {
+      final: g.final || null,
+      items: (g.items || []).map(({ id, name, displayed, num, den, pct, date }) => ({ id, name, displayed, num, den, pct, date }))
+    }])),
+    ...extra
   };
 }
 

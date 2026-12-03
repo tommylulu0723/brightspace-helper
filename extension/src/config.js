@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.12.2',
+    d: '2026-12-02',
+    items: [
+      '手机网页重新做了：字小一号、一屏能看到更多，底部分成 待办 / 成绩 / 我的',
+      '手机上可以看每门课的成绩和预估 GPA（成绩会跟着同步传到你的账号）',
+      '没有要赶的事项时，首页大卡片显示下一件要交的；老师开在作业箱里的考试、presentation 能认出来'
+    ],
+    en: [
+      'Redesigned mobile page: smaller type, more on one screen, with To do / Grades / Me tabs',
+      'Course grades and estimated GPA on your phone (grades now sync to your account)',
+      'When nothing is urgent the big card shows what is due next; exams and presentations set up as assignment folders are recognized'
+    ]
+  },
+  {
     v: '1.12.0',
     d: '2026-12-02',
     items: [
