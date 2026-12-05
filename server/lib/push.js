@@ -40,12 +40,15 @@ export async function ping(endpoint, { keys, subject, fetcher = globalThis.fetch
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetcher(endpoint, { method: 'POST', signal: ctl.signal, headers: { authorization: vapidAuth(endpoint, keys, subject), ttl: String(ttl), urgency: 'normal', 'content-length': '0' } });
+    const res = await fetcher(endpoint, { method: 'POST', signal: ctl.signal, headers: { authorization: vapidAuth(endpoint, keys, subject), ttl: String(ttl), urgency: 'normal' } });
     if (res.status === 404 || res.status === 410) return { ok: false, gone: true, status: res.status };
     if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status };
-    return { ok: false, status: res.status, error: `推送服务返回 ${res.status}` };
+    // 把推送服务说的原因带上（比如 Apple 的 BadJwtToken），不然只知道"没成"不知道为什么
+    let why = '';
+    try { why = String(await res.text()).replace(/\s+/g, ' ').slice(0, 160); } catch { /* ignore */ }
+    return { ok: false, status: res.status, error: `${new URL(endpoint).hostname} 返回 ${res.status}${why ? `：${why}` : ''}` };
   } catch (e) {
-    return { ok: false, error: e?.name === 'AbortError' ? '推送服务超时' : String(e?.message || e) };
+    return { ok: false, error: e?.name === 'AbortError' ? `连 ${new URL(endpoint).hostname} 超时（服务器可能连不上它）` : `连不上 ${new URL(endpoint).hostname}：${e?.cause?.code || e?.cause?.message || e?.message || e}` };
   } finally {
     clearTimeout(timer);
   }

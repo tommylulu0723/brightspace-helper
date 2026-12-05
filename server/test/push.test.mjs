@@ -137,7 +137,9 @@ await test('截止提醒：邮件没配置也照样发手机通知，同一个�
 
 await test('推送服务说订阅失效了（410）：自动摘掉这台设备', async () => {
   pushStatus = 410;
-  assert.equal((await api('POST', '/api/push/test', token)).status, 502);
+  const gone = await api('POST', '/api/push/test', token);
+  assert.equal(gone.status, 502);
+  assert.match(gone.data.error, /订阅已经失效/);
   assert.equal((await api('GET', '/api/me', token)).data.push.devices, 0);
   pushStatus = 201;
   await api('POST', '/api/push/subscribe', token, { endpoint: EP });

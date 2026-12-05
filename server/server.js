@@ -236,9 +236,14 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     if (!set.vapid?.publicKey) { set.vapid = newVapidKeys(); db.save(); }
     return set.vapid;
   };
-  const pushSubject = () => { const m = D().settings.mail?.from || ''; const a = /[\w.+-]+@[\w.-]+/.exec(m)?.[0]; return a ? `mailto:${a}` : (siteUrl() || 'https://example.invalid'); };
+  // VAPID 里的联系方式：Apple 要求是真实的 mailto: 或 https 地址，随便填的会被拒（BadJwtToken）
+  const pushSubject = () => {
+    const a = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.exec(D().settings.mail?.from || '')?.[0] || D().users.find((u) => u.role === 'admin' && !u.disabled)?.email || D().users[0]?.email;
+    return a ? `mailto:${a}` : (D().settings.siteUrl || 'https://example.com');
+  };
   const fmtDueFor = (u) => (iso) => fmtDue(iso, new Date(), u.lang);
   /** 给一个用户发通知：按他的开关筛掉不要的类型，写进他的待取队列，再挨个设备"敲门" */
+  let lastPushError = '';
   async function notify(u, notes, now = Date.now()) {
     const prefs = prefsOf(u);
     const list = (notes || []).filter((n) => n && (n.kind === 'test' || prefs[n.kind]));
@@ -258,6 +263,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
       if (r.ok) okN += 1;
       else if (r.gone) u.pushSubs = u.pushSubs.filter((x) => x.endpoint !== sub.endpoint);
       else sub.lastError = r.error || '';
+      if (!r.ok) lastPushError = r.gone ? '这台设备的订阅已经失效，请把通知关掉再重新打开一次' : (r.error || '');
     }
     u.pushCount = (u.pushCount || 0) + okN;
     db.save();
@@ -310,7 +316,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     if (!user.pushSubs?.length) throw new HttpError(400, '这个账号还没有打开通知的设备');
     const en = user.lang === 'en';
     const n = await notify(user, [{ kind: 'test', page: 'me', title: en ? 'Notifications are working' : '通知已经通了', body: en ? 'This is what a Course Helper notification looks like.' : '以后课程助手的提醒就长这样。' }]);
-    if (!n) throw new HttpError(502, '推送服务没收下，稍后再试');
+    if (!n) throw new HttpError(502, `推送服务没收下：${lastPushError || '原因不明'}`);
     return { ok: true, sent: n };
   });
   // 手机上的 service worker 被"敲门"叫醒后来这里取内容。它拿不到登录状态，凭推送地址认人（那个地址本身就是一串别人猜不到的密钥）
