@@ -175,9 +175,11 @@ async function toggle(it) {
 
 // ---------------- 页面：待办 / 成绩 / 我的 ----------------
 const L = (zh, en) => (getLang() === 'en' ? en : zh);
-const PAGES = ['todo', 'grades', 'me'];
+const PAGES = ['todo', 'news', 'grades', 'me'];
 let page = 'todo';
-try { const p = localStorage.getItem('ch_page'); if (PAGES.includes(p)) page = p; } catch { /* ignore */ }
+try { const p = new URLSearchParams(location.search).get('page') || localStorage.getItem('ch_page'); if (PAGES.includes(p)) page = p; } catch { /* ignore */ }
+// 点通知进来：service worker 告诉已经开着的页面该切到哪一页
+try { navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'page' && PAGES.includes(e.data.page)) { setPage(e.data.page); if (token) refresh(); } }); } catch { /* ignore */ }
 let doneOpen = false;      // "已完成"默认收起
 const gradeOpen = new Set(); // 成绩页里展开了哪几门课
 function setPage(p) {
@@ -187,9 +189,9 @@ function setPage(p) {
   render();
 }
 {
-  const label = { todo: L('待办', 'To do'), grades: L('成绩', 'Grades'), me: L('我的', 'Me') };
+  const label = { todo: L('待办', 'To do'), news: L('通知', 'News'), grades: L('成绩', 'Grades'), me: L('我的', 'Me') };
   for (const b of document.querySelectorAll('#mtabs button')) {
-    b.querySelector('span').textContent = label[b.dataset.page];
+    b.querySelector('span:not(.badge)').textContent = label[b.dataset.page];
     b.addEventListener('click', () => setPage(b.dataset.page));
   }
 }
@@ -227,6 +229,7 @@ function render() {
   const ov = state?.overrides || {};
   for (const b of document.querySelectorAll('#mtabs button')) b.setAttribute('aria-current', String(b.dataset.page === page));
   $('pageTodo').hidden = page !== 'todo';
+  $('pageNews').hidden = page !== 'news';
   $('pageGrades').hidden = page !== 'grades';
   $('pageMe').hidden = page !== 'me';
   $('hello').textContent = `${snap?.user?.name?.split(' ')[0] || state.me.name}，${now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好'}`;
@@ -236,6 +239,7 @@ function render() {
   renderMe();
   renderRemind();
   renderFeed();
+  renderPush();
   if (!snap) {
     put($('stats'), );
     put($('courses'), );
@@ -243,6 +247,7 @@ function render() {
     const empty = () => h('div', { class: 'empty' }, '还没有数据。在电脑的 Chrome 插件里登录同一个账号并同步一次，这里就能看到了。');
     put($('list'), empty());
     put($('pageGrades'), empty());
+    put($('pageNews'), empty());
     return;
   }
   const hidden = new Set(state.settings?.hiddenCourseIds || []);
@@ -250,6 +255,7 @@ function render() {
   const colors = courseColorMap(snap.courses || [], state.settings?.courseColors);
   const names = Object.fromEntries(courses.map((c) => [c.id, c.name]));
   if (course !== 'all' && !names[course]) course = 'all';
+  renderNews(snap, names, colors, now);
   if (page === 'grades') { renderGrades(snap, courses, colors); return; }
   if (page !== 'todo') return;
 
@@ -317,6 +323,36 @@ function renderPlan(items, now, ov, colors, names) {
         h('span', { class: 'mcourse', style: `--cc:${cc}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[next.courseId])),
         h('span', {}, formatDue(next.due, now)))),
     h('div', { class: `mclock ${tone}`, 'data-no-tr': '' }, h('span', {}, ms < 0 ? L('已逾期', 'Overdue') : L('还剩', 'Left')), h('b', {}, n), h('span', {}, unit))));
+}
+
+// ---------------- 通知（老师发的公告） ----------------
+const newsOpen = new Set();
+let newsSeen = 0;
+try { newsSeen = Number(localStorage.getItem('ch_news_seen')) || 0; } catch { /* ignore */ }
+function renderNews(snap, names, colors, now) {
+  const all = Array.isArray(snap.news) ? snap.news.filter((n) => names[n.courseId]).sort((a, b) => Date.parse(b.date) - Date.parse(a.date)) : null;
+  const unread = (all || []).filter((n) => Date.parse(n.date) > newsSeen).length;
+  // 底部"通知"上的小红点：有没看过的公告
+  const tab = document.querySelector('#mtabs button[data-page="news"] .badge');
+  if (tab) { tab.hidden = !unread || page === 'news'; tab.textContent = unread > 9 ? '9+' : String(unread); }
+  if (page !== 'news') return;
+  const box = $('pageNews');
+  if (!all) { put(box, h('div', { class: 'empty' }, h('b', {}, '公告还没传过来'), h('br'), '电脑上的插件更新到 1.14.0 以后同步一次，这里就能看到各门课的公告。')); return; }
+  if (!all.length) { put(box, h('div', { class: 'empty' }, '最近 45 天各门课都没有公告。')); return; }
+  const wasSeen = newsSeen;
+  const card = (n) => {
+    const open = newsOpen.has(n.id);
+    const fresh = Date.parse(n.date) > wasSeen;
+    return h('button', { type: 'button', class: `gcard mnews${open ? ' open' : ''}${fresh ? ' fresh' : ''}`, 'aria-expanded': String(open), onClick: () => { if (open) newsOpen.delete(n.id); else newsOpen.add(n.id); render(); } },
+      h('span', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])), h('span', { class: 'mtype' }, formatAgo(n.date, now)), fresh ? h('span', { class: 'mtag ok' }, '新') : null),
+      h('span', { class: 'mnews-title', 'data-no-tr': '' }, n.title),
+      n.text ? h('span', { class: 'mnews-text', 'data-no-tr': '' }, n.text) : null);
+  };
+  put(box, h('div', { class: 'ghead' }, h('h2', {}, '课程公告'), h('span', {}, `${all.length} 条`)), ...all.slice(0, 60).map(card),
+    h('p', { class: 'foot' }, '公告是电脑上的插件同步时读到的；点一条可以展开全文。'));
+  // 看过了：下次打开就不再标"新"
+  const latest = Math.max(...all.map((n) => Date.parse(n.date) || 0));
+  if (latest > newsSeen) { newsSeen = latest; try { localStorage.setItem('ch_news_seen', String(latest)); } catch { /* ignore */ } }
 }
 
 // ---------------- 成绩 ----------------
@@ -392,6 +428,80 @@ function renderFeed() {
     h('div', { class: 'mfeed-row' }, input, h('button', { type: 'button', class: 'btn small', onClick: (e) => { const v = input.value.trim(); if (v) set(v, e.currentTarget); else toast('先把链接贴进来'); } }, '开启')));
 }
 
+// ---------------- 消息提醒（手机通知） ----------------
+let pushInfo = { devices: 0, prefs: { deadline: true, news: true, grade: true, item: true } };
+let pushHere = null; // 这台设备开没开：null = 还在查
+let pushBusy = false;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+async function checkPush() {
+  if (!pushSupported()) { pushHere = false; return; }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/m/');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    pushHere = !!sub && Notification.permission === 'granted';
+    // 浏览器偶尔会换推送地址：每次打开都报一次，服务器那边保持最新
+    if (pushHere && token) api('POST', '/api/push/subscribe', { endpoint: sub.endpoint }).then((r) => { pushInfo = { devices: r.devices, prefs: r.prefs }; }).catch(() => {});
+  } catch { pushHere = false; }
+  if (state?.me) renderPush();
+}
+async function turnPush(on) {
+  pushBusy = true; renderPush();
+  try {
+    if (on) {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error(L('你没有允许通知。到系统设置里给"课程助手"打开通知后再试', 'Notifications were not allowed. Enable them for Course Helper in system settings, then try again'));
+      const reg = await navigator.serviceWorker.register('/m/sw.js', { scope: '/m/' });
+      await navigator.serviceWorker.ready;
+      const { key } = await api('GET', '/api/push/key');
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      const r = await api('POST', '/api/push/subscribe', { endpoint: sub.endpoint });
+      pushInfo = { devices: r.devices, prefs: r.prefs };
+      pushHere = true;
+      toast('通知已打开');
+    } else {
+      const reg = await navigator.serviceWorker.getRegistration('/m/');
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+      pushHere = false;
+      toast('通知已关闭');
+    }
+  } catch (e) { toast(e.message || String(e)); }
+  pushBusy = false; renderPush();
+}
+function renderPush() {
+  const box = $('pushBox');
+  const sw = (on, label, sub, onChange, disabled) => h('label', { class: `mswitch${disabled ? ' off' : ''}` },
+    h('span', { class: 'mbody' }, h('b', {}, label), sub ? h('span', { class: 'mmeta wrap' }, sub) : null),
+    h('input', { type: 'checkbox', role: 'switch', checked: on ? '' : null, disabled: disabled ? '' : null, onChange: (e) => onChange(e.target.checked) }), h('i', { 'aria-hidden': 'true' }));
+  if (!pushSupported()) {
+    put(box, h('div', { class: 'mset-row' }, h('b', {}, '消息提醒'), h('span', { class: 'mtag' }, '这里开不了')),
+      h('span', { class: 'mmeta wrap' }, isIos() && !isStandalone()
+        ? 'iPhone / iPad 要先把这个页面"添加到主屏幕"，再从主屏幕上的图标打开，才能开通知（需要 iOS 16.4 以上）。'
+        : '这个浏览器不支持网页通知。换 Safari（添加到主屏幕后）或 Chrome 打开试试。'));
+    return;
+  }
+  const p = pushInfo.prefs || {};
+  const setPref = async (k, v) => {
+    pushInfo = { ...pushInfo, prefs: { ...p, [k]: v } };
+    renderPush();
+    try { const out = await api('PATCH', '/api/me', { push: { [k]: v } }); if (out.push) pushInfo = out.push; } catch (e) { toast(e.message); }
+    renderPush();
+  };
+  const on = pushHere === true;
+  put(box,
+    sw(on, '消息提醒', on ? '这台手机会收到通知' : '打开后，下面勾选的事情会直接通知到这台手机', (v) => turnPush(v), pushBusy || pushHere === null),
+    h('div', { class: 'mswitches' },
+      sw(p.deadline !== false, '快截止了', '截止前 24 小时和 3 小时各提醒一次', (v) => setPref('deadline', v), !on),
+      sw(p.news !== false, '老师发了公告', null, (v) => setPref('news', v), !on),
+      sw(p.grade !== false, '出分了', null, (v) => setPref('grade', v), !on),
+      sw(p.item !== false, '新作业 / 截止时间改了', null, (v) => setPref('item', v), !on)),
+    on ? h('button', { type: 'button', class: 'btn small', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await api('POST', '/api/push/test'); toast('发了一条测试通知，几秒内应该能收到'); } catch (x) { toast(x.message); } b.disabled = false; } }, '发一条测试通知') : null,
+    h('span', { class: 'mmeta wrap' }, '公告、出分要等电脑上的插件同步到才知道；截止提醒和日历订阅里的新作业，电脑关着也会通知。'));
+}
+
 function renderRemind() {
   $('remind').hidden = false;
   const r = state.me.reminders || { h24: true, h3: true };
@@ -418,6 +528,7 @@ function showLocked(msg) {
   // 还不能用的时候只留"我的"（里面有退出登录）
   $('pageTodo').hidden = true;
   $('pageGrades').hidden = true;
+  $('pageNews').hidden = true;
   $('pageMe').hidden = false;
   $('mtabs').hidden = true;
   if (state?.me) renderMe();
@@ -437,6 +548,7 @@ async function start() {
     return;
   }
   state = { ...(state || {}), me: me.user };
+  pushInfo = me.push || pushInfo;
   // 账号里的语言和这台设备不一样时，以账号为准（换设备也是同一种语言）
   // 网址里已经带了语言就不再刷新（最多刷新一次，不会循环）
   if (me.user.lang && me.user.lang !== getLang() && !savedLang && !urlLang) { try { localStorage.setItem('ch_lang', me.user.lang); } catch { /* ignore */ } reloadWithLang(me.user.lang); return; }
@@ -455,6 +567,7 @@ async function start() {
   $('app').hidden = false;
   $('mtabs').hidden = false;
   render();
+  checkPush();
 }
 
 // 已经"添加到主屏幕"打开的，不再显示安装提示

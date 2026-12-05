@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.14.0',
+    d: '2026-12-05',
+    items: [
+      '手机网页多了"通知"页：各门课老师发的公告',
+      '手机可以收消息提醒：快截止、新公告、出分、新作业 / 改期，每一类都能单独开关（手机网页 → 我的）',
+      '首页大卡片改成只放最近要交的那一件；"电脑关着也更新"可以一键开启'
+    ],
+    en: [
+      'New News tab on the mobile page with your instructors’ announcements',
+      'Phone notifications for due-soon items, announcements, grades, and new or changed assignments — each type has its own switch (mobile page → Me)',
+      'The big card now always shows whatever is due next; “Update while your computer is off” can be turned on in one click'
+    ]
+  },
+  {
     v: '1.13.0',
     d: '2026-12-03',
     items: [

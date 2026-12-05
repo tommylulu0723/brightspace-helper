@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/shared.css">
-<link rel="stylesheet" href="m.css?v=10">
+<link rel="stylesheet" href="m.css?v=12">
 </head>
 <body>
 <div id="auth" class="auth" hidden>
@@ -70,6 +70,8 @@
     <main id="list" class="mlist"></main>
   </div>
 
+  <div id="pageNews" class="mpage" hidden></div>
+
   <div id="pageGrades" class="mpage" hidden></div>
 
   <div id="pageMe" class="mpage" hidden>
@@ -78,6 +80,7 @@
     <div class="mcard mset">
       <div class="mset-row"><b>语言</b><div class="lang-switch" data-no-tr><button type="button" data-lang="zh">中文</button><button type="button" data-lang="en">EN</button></div></div>
     </div>
+    <div id="pushBox" class="mcard mset"></div>
     <div id="remind" class="mcard mremind"></div>
     <div id="feedBox" class="mcard mset"></div>
     <p class="foot" id="installTip">iPhone / iPad：在 Safari 里点"分享"→"添加到主屏幕"，用起来就像 App。<br>Android：Chrome 菜单 →"添加到主屏幕"。</p>
@@ -87,11 +90,12 @@
 
   <nav class="mtabs" id="mtabs" aria-label="页面">
     <button type="button" data-page="todo" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="M4 6h.01"/><path d="M4 12h.01"/><path d="M4 18h.01"/></svg><span></span></button>
+    <button type="button" data-page="news" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" hidden></span><span></span></button>
     <button type="button" data-page="grades" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg><span></span></button>
     <button type="button" data-page="me" data-no-tr><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span></span></button>
   </nav>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="m.js?v=11"></script>
+<script type="module" src="m.js?v=12"></script>
 </body>
 </html>

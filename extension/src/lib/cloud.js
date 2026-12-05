@@ -92,6 +92,8 @@ export function compactSnapshot(data, extra = {}) {
       final: g.final || null,
       items: (g.items || []).map(({ id, name, displayed, num, den, pct, date }) => ({ id, name, displayed, num, den, pct, date }))
     }])),
+    // 公告：手机网页的"通知"页用，也用来在出新公告时发手机通知（最近 45 天、最多 60 条）
+    news: (data.news || []).filter((n) => Date.now() - Date.parse(n.date) < 45 * 86400e3).slice(0, 60).map(({ id, courseId, title, text, date, pinned }) => ({ id, courseId, title, text: String(text || '').slice(0, 1200), date, pinned })),
     ...extra
   };
 }

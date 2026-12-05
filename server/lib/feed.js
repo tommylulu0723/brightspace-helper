@@ -125,24 +125,28 @@ export function applyFeed(snapshot, items, { now = Date.now() } = {}) {
   const list = Array.isArray(snapshot?.items) ? snapshot.items : [];
   let added = 0;
   let moved = 0;
+  const addedItems = [];
+  const movedItems = [];
   for (const it of items) {
     const t = Date.parse(it.due);
     const key = normTitle(it.title);
     const same = list.find((m) => (m.ids || [m.id]).includes(it.id))
       || list.find((m) => String(m.courseId) === it.courseId && normTitle(m.title) === key && Math.abs(Date.parse(m.due) - t) <= 36 * 3600 * 1000);
     if (same) {
-      if (Math.abs(Date.parse(same.due) - t) > 60 * 1000) { same.due = it.due; same.movedByFeed = new Date(now).toISOString(); moved++; }
+      if (Math.abs(Date.parse(same.due) - t) > 60 * 1000) { same.due = it.due; same.movedByFeed = new Date(now).toISOString(); moved++; if (t > now) movedItems.push(same); }
       continue;
     }
     if (t < now - DAY) continue; // 已经过去的、插件也没见过的，不补（没法知道交没交）
     list.push({ ...it, addedByFeed: new Date(now).toISOString() });
     added++;
+    if (t > now) addedItems.push(it);
   }
   if (added || moved) {
     list.sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
     snapshot.items = list;
   }
-  return { added, moved };
+  // addedItems / movedItems 不参与比较（Object.defineProperty 默认不可枚举），发通知用
+  return Object.defineProperties({ added, moved }, { addedItems: { value: addedItems }, movedItems: { value: movedItems } });
 }
 
 /** 拉一次订阅。fetcher 可以换（测试用）。返回 { ok, text } 或 { ok:false, error } */
