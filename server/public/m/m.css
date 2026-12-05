@@ -206,3 +206,6 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .mswitches { display: flex; flex-direction: column; gap: 11px; padding: 10px 0 2px; border-top: 1px solid var(--border-soft); }
 .mswitches .mswitch b { font-weight: 500; }
 #pushBox > .btn { align-self: flex-start; }
+
+.mnews-zh { font-size: 13px; line-height: 1.5; color: var(--ink); background: var(--accent-soft); border-radius: 8px; padding: 6px 9px; overflow-wrap: anywhere; }
+.mnews-zh b { font-size: 11px; color: var(--accent-text); margin-right: 6px; }

@@ -2,7 +2,7 @@
 // 没有 chrome.storage（直接用网页服务器打开 html）时进入演示模式，显示示例数据。
 import { demoData, demoDetail, demoSyllabus } from './demo.js';
 
-export const KEYS = ['data', 'status', 'overrides', 'overridesAt', 'settings', 'settingsAt', 'cloud', 'updates', 'seenAt', 'pendingUpdate', 'syllabus'];
+export const KEYS = ['data', 'status', 'overrides', 'overridesAt', 'settings', 'settingsAt', 'cloud', 'updates', 'seenAt', 'pendingUpdate', 'syllabus', 'newsZh'];
 
 export function createStore() {
   const ext = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;

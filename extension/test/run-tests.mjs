@@ -417,4 +417,34 @@ await test('在页面源码里找日历订阅链接：转义的斜杠、相对�
   assert.equal((await findFeed({ base: B, orgUnitId: 101, fetchText: async () => '' })).url, null);
 });
 
+await test('公告的中文概括：长的先概括再翻译，短的直接翻译，中文公告和已经做过的跳过', async () => {
+  const { pendingNews, zhAvailability, makeNewsZh, textKey } = await import('../src/lib/newszh.js');
+  const long = 'Please read chapter 9 before Thursday. '.repeat(20);
+  const news = [
+    { id: 'n1', title: 'Room change', text: 'Class meets in Silver 207 this week.' },
+    { id: 'n2', title: 'Final exam info', text: long },
+    { id: 'n3', title: '期末安排', text: '期末考试在十二月十五日，地点另行通知，请大家提前复习。' },
+    { id: 'n4', title: 'Done before', text: 'Already translated.' }
+  ];
+  const cache = { n4: { k: textKey(news[3]), zh: '已经翻过' } };
+  assert.deepEqual(pendingNews(news, cache).map((n) => n.id), ['n1', 'n2']);
+  assert.equal(await zhAvailability({}), 'none');
+  assert.equal(await zhAvailability({ Translator: { availability: async () => 'downloadable' } }), 'download');
+  const calls = [];
+  const env = {
+    Translator: { availability: async () => 'available', create: async () => ({ translate: async (t) => { calls.push(['tr', t.length]); return `中:${t.slice(0, 20)}`; } }) },
+    Summarizer: { availability: async () => 'available', create: async () => ({ summarize: async (t) => { calls.push(['sum', t.length]); return '* Read chapter 9 by Thursday.'; } }) }
+  };
+  const out = await makeNewsZh(pendingNews(news, cache), { env });
+  assert.deepEqual(out.n1, { k: textKey(news[0]), zh: '中:Class meets in Silve', mode: 'tr' });
+  assert.deepEqual(out.n2, { k: textKey(news[1]), zh: '中:Read chapter 9 by Th', mode: 'sum' });
+  assert.deepEqual(calls.map((c) => c[0]), ['tr', 'sum', 'tr']);
+  // 没有概括模型的电脑：长公告只翻译开头几句
+  const out2 = await makeNewsZh([news[1]], { env: { Translator: env.Translator } });
+  assert.equal(out2.n2.mode, 'tr');
+  assert.ok(calls.at(-1)[1] <= 705);
+  // 内容改过的公告要重新做
+  assert.deepEqual(pendingNews([{ ...news[0], text: 'Now in Silver 300.' }], out).map((n) => n.id), ['n1']);
+});
+
 console.log(process.exitCode ? '\n有测试失败' : `\n全部 ${passed} 个测试通过`);

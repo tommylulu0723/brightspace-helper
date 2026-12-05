@@ -23,6 +23,7 @@ import { openDetail } from './detail.js';
 import { computeGpa, SCALE } from '../lib/gpa.js';
 import { renderHistoryView } from './history.js';
 import { heroCard, examCards, calendarView } from './focus.js';
+import { pendingNews, zhAvailability, makeNewsZh } from '../lib/newszh.js';
 import { historyView } from '../lib/history.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
@@ -862,6 +863,38 @@ function renderUpdates(ctx) {
     h('div', { class: 'card-list' }, ...g.items.map((e) => feedRow(e, now, colors, names))))));
 }
 
+// ---------------- 公告的中文概括（Chrome 本地 AI） ----------------
+let zhState = 'idle'; // idle / working / download（要用户点一下才能下载翻译模型）/ none
+let zhProgress = '';
+async function runNewsZh({ click = false } = {}) {
+  if (store.demo || zhState === 'working' || !state.data?.news?.length) return;
+  const todo = pendingNews(state.data.news, state.newsZh || {});
+  if (!todo.length) { if (zhState !== 'idle') { zhState = 'idle'; renderZhBar(); } return; }
+  const a = await zhAvailability();
+  if (a === 'none') { zhState = 'none'; renderZhBar(); return; }
+  if (a === 'download' && !click) { zhState = 'download'; renderZhBar(); return; }
+  zhState = 'working'; zhProgress = `0 / ${todo.length}`; renderZhBar();
+  try {
+    const out = await makeNewsZh(todo, { onProgress: (i, n) => { zhProgress = `${i} / ${n}`; renderZhBar(); } });
+    if (Object.keys(out).length) {
+      const keep = new Set((state.data.news || []).map((n) => n.id));
+      const next = Object.fromEntries(Object.entries({ ...(state.newsZh || {}), ...out }).filter(([id]) => keep.has(id)));
+      await store.set({ newsZh: next });
+      store.cloudSync?.(); // 传给手机
+    }
+    zhState = 'idle';
+  } catch (e) { console.warn('newsZh', e); zhState = 'none'; }
+  renderZhBar();
+  render();
+}
+function renderZhBar() {
+  const box = $('zhBar');
+  if (!box) return;
+  if (zhState === 'working') fill(box, h('div', { class: 'zh-bar' }, h('span', {}, `正在给公告写中文概括 ${zhProgress}`), h('span', { class: 'muted' }, '在这台电脑上用 Chrome 自带的 AI 算，内容不会发出去')));
+  else if (zhState === 'download') fill(box, h('div', { class: 'zh-bar' }, h('span', {}, '给每条公告配一段中文概括'), h('span', { class: 'muted' }, '用 Chrome 自带的本地翻译，第一次要下载一个小模型'), h('button', { type: 'button', class: 'btn small primary', onClick: () => runNewsZh({ click: true }) }, '开启')));
+  else fill(box);
+}
+
 function feedRow(e, now, colors, names) {
   const cc = colors[e.courseId] || '#888';
   const time = new Date(e.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
@@ -874,6 +907,8 @@ function feedRow(e, now, colors, names) {
       ? h('div', {}, p, h('button', { type: 'button', class: 'link-btn', onClick: (ev) => { p.classList.toggle('clamp'); ev.currentTarget.textContent = p.classList.contains('clamp') ? '展开全文' : '收起'; } }, '展开全文'))
       : p;
   }
+  const z = isNews ? state.newsZh?.[e.id] : null;
+  const zhEl = z?.zh ? h('p', { class: 'feed-zh' }, h('b', {}, z.mode === 'sum' ? '中文概括' : '中文'), h('span', { 'data-no-tr': '' }, z.zh)) : null;
   const link = isNews ? `${BASE_URL}/d2l/home/${e.courseId}` : e.ref;
   return h('div', { class: `feed-row${e.unread ? ' unread' : ''}` },
     h('span', { class: `feed-icon k-${e.kind}`, 'aria-hidden': 'true' }, icon(KIND_ICON[e.kind] || I.chat, 16)),
@@ -887,7 +922,7 @@ function feedRow(e, now, colors, names) {
         h('span', {}, isNews ? UPDATE_KINDS.news : feedDetail(e, now)),
         e.attachments ? h('span', {}, `${e.attachments} 个附件`) : null,
         h('span', { class: 'feed-time' }, time)),
-      textEl));
+      textEl, zhEl));
 }
 
 // ---------------- 成绩 ----------------
@@ -1087,7 +1122,7 @@ async function load() {
   state = {
     data: withCustom(got.data || null, got.settings || {}), status: got.status || {}, overrides: got.overrides || {}, settings: got.settings || {},
     cloud: got.cloud || null, updates: got.updates || [], seenAt: got.seenAt || 0,
-    pendingUpdate: got.pendingUpdate || null, syllabus: got.syllabus || {}
+    pendingUpdate: got.pendingUpdate || null, syllabus: got.syllabus || {}, newsZh: got.newsZh || {}
   };
   render();
   // 自动找每门课的 syllabus、读权重（读过的不会重复读）
@@ -1129,11 +1164,11 @@ store.onChanged((ch) => {
   if (nt && normTheme(nt) !== THEME) { THEME = applyTheme(nt); paintThemeBtn(); }
   // 在别处（比如另一个标签页）切换了语言：整页重新加载
   if (ch?.settings && (ch.settings.newValue?.lang || 'x') !== (ch.settings.oldValue?.lang || 'x') && ch.settings.newValue?.lang && ch.settings.newValue.lang !== LANG) { location.reload(); return; }
-  load();
+  load().then(() => runNewsZh());
 });
 store.checkUpdate?.();
 store.maybeSync?.();
 // 页面一直开着时：切回这个标签页也补一次
 document.addEventListener('visibilitychange', () => { if (!document.hidden) store.maybeSync?.(); });
 setInterval(() => { if (ui.view !== 'settings') render(); if (!document.hidden) store.cloudPull?.(); }, 60 * 1000);
-load();
+load().then(() => runNewsZh());

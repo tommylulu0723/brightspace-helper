@@ -346,6 +346,7 @@ function renderNews(snap, names, colors, now) {
     return h('button', { type: 'button', class: `gcard mnews${open ? ' open' : ''}${fresh ? ' fresh' : ''}`, 'aria-expanded': String(open), onClick: () => { if (open) newsOpen.delete(n.id); else newsOpen.add(n.id); render(); } },
       h('span', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])), h('span', { class: 'mtype' }, formatAgo(n.date, now)), fresh ? h('span', { class: 'mtag ok' }, '新') : null),
       h('span', { class: 'mnews-title', 'data-no-tr': '' }, n.title),
+      n.zh ? h('span', { class: 'mnews-zh', 'data-no-tr': '' }, h('b', {}, n.zhMode === 'sum' ? L('中文概括', 'In Chinese') : L('中文', 'Chinese')), n.zh) : null,
       n.text ? h('span', { class: 'mnews-text', 'data-no-tr': '' }, n.text) : null);
   };
   put(box, h('div', { class: 'ghead' }, h('h2', {}, '课程公告'), h('span', {}, `${all.length} 条`)), ...all.slice(0, 60).map(card),
