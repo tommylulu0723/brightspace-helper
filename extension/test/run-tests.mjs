@@ -417,34 +417,51 @@ await test('在页面源码里找日历订阅链接：转义的斜杠、相对�
   assert.equal((await findFeed({ base: B, orgUnitId: 101, fetchText: async () => '' })).url, null);
 });
 
-await test('公告的中文概括：长的先概括再翻译，短的直接翻译，中文公告和已经做过的跳过', async () => {
-  const { pendingNews, zhAvailability, makeNewsZh, textKey } = await import('../src/lib/newszh.js');
-  const long = 'Please read chapter 9 before Thursday. '.repeat(20);
-  const news = [
-    { id: 'n1', title: 'Room change', text: 'Class meets in Silver 207 this week.' },
-    { id: 'n2', title: 'Final exam info', text: long },
-    { id: 'n3', title: '期末安排', text: '期末考试在十二月十五日，地点另行通知，请大家提前复习。' },
-    { id: 'n4', title: 'Done before', text: 'Already translated.' }
-  ];
+await test('公告的中文概括：去掉客套话、挑要点、人名保留英文；有本地模型就让模型写', async () => {
+  const { pendingNews, zhAvailability, makeNewsZh, textKey, usefulSentences, pickKey, protectNames, restoreNames } = await import('../src/lib/newszh.js');
+  const letter = { id: 'n2', title: 'Extra Credit Opportunity (+5 points): A Letter to Dr. Harry Edwards',
+    text: 'Extra Credit Opportunity (+5 points): A Letter to Dr. Harry Edwards\nDear Students,\nAs we approach the conclusion of our Sociology of Sport course, I would like to extend one final, meaningful extra credit opportunity that invites you to reflect on your growth throughout the semester. You will have the opportunity to write a personal letter to Dr. Harry Edwards, whose work has helped shape the field of sport sociology. The letter should be 1-2 pages and is due Friday, December 11 at 11:59 PM on Brightspace. It is worth up to 5 points on your final grade.\nI hope you all have a great weekend.\nBest,\nProfessor Jane Miller\nClinical Assistant Professor' };
+  const sents = usefulSentences(letter.title, letter.text);
+  assert.equal(sents.length, 4); // 标题重复的那行、Dear Students、祝周末愉快、落款都没了；"Dr. Harry" 没被从中间拆开
+  assert.ok(sents[1].includes('Dr. Harry Edwards, whose'));
+  const key = pickKey(sents);
+  assert.ok(!key.startsWith('As we approach')); // 铺垫那句不要
+  assert.match(key, /due Friday, December 11/);
+  assert.match(key, /5 points/);
+  assert.deepEqual(usefulSentences('FINAL EXAM : )', 'We will discuss in class.\n(Attached)'), ['We will discuss in class.']);
+  assert.deepEqual(usefulSentences('Room', 'Hi all, class meets in Silver 207 this week. Thanks!\nTom'), ['class meets in Silver 207 this week.']);
+  // 人名
+  const p = protectNames('Write a letter to Dr. Harry Edwards by Friday. Ask Jane Miller. The Final Exam is on Brightspace.');
+  assert.deepEqual(p.names, ['Harry Edwards', 'Jane Miller']);
+  assert.ok(!/Harry|Jane/.test(p.text) && /Final Exam/.test(p.text));
+  assert.deepEqual(restoreNames('周五前给 Dr. ZQ0X 写信。问 zq 1 x。', p.names), { text: '周五前给 Dr. Harry Edwards 写信。问 Jane Miller。', ok: true });
+  assert.equal(restoreNames('周五前写信。', p.names).ok, false);
+
+  const news = [{ id: 'n1', title: 'Room change', text: 'Hi all,\nClass meets in Silver 207 this week.\nBest,\nTom' }, letter,
+    { id: 'n3', title: '期末安排', text: '期末考试在十二月十五日，地点另行通知，请大家提前复习。' }, { id: 'n4', title: 'Done before', text: 'Already translated.' }];
   const cache = { n4: { k: textKey(news[3]), zh: '已经翻过' } };
   assert.deepEqual(pendingNews(news, cache).map((n) => n.id), ['n1', 'n2']);
   assert.equal(await zhAvailability({}), 'none');
   assert.equal(await zhAvailability({ Translator: { availability: async () => 'downloadable' } }), 'download');
-  const calls = [];
-  const env = {
-    Translator: { availability: async () => 'available', create: async () => ({ translate: async (t) => { calls.push(['tr', t.length]); return `中:${t.slice(0, 20)}`; } }) },
-    Summarizer: { availability: async () => 'available', create: async () => ({ summarize: async (t) => { calls.push(['sum', t.length]); return '* Read chapter 9 by Thursday.'; } }) }
-  };
-  const out = await makeNewsZh(pendingNews(news, cache), { env });
-  assert.deepEqual(out.n1, { k: textKey(news[0]), zh: '中:Class meets in Silve', mode: 'tr' });
-  assert.deepEqual(out.n2, { k: textKey(news[1]), zh: '中:Read chapter 9 by Th', mode: 'sum' });
-  assert.deepEqual(calls.map((c) => c[0]), ['tr', 'sum', 'tr']);
-  // 没有概括模型的电脑：长公告只翻译开头几句
-  const out2 = await makeNewsZh([news[1]], { env: { Translator: env.Translator } });
-  assert.equal(out2.n2.mode, 'tr');
-  assert.ok(calls.at(-1)[1] <= 705);
-  // 内容改过的公告要重新做
-  assert.deepEqual(pendingNews([{ ...news[0], text: 'Now in Silver 300.' }], out).map((n) => n.id), ['n1']);
+  const seen = [];
+  const Translator = { availability: async () => 'available', create: async () => ({ translate: async (t) => { seen.push(t); return `中:${t}`; } }) };
+  // 只有翻译器的电脑：规则挑要点
+  let out = await makeNewsZh(pendingNews(news, cache), { env: { Translator } });
+  assert.deepEqual(out.n1, { k: textKey(news[0]), zh: '中:Class meets in Silver 207 this week.', mode: 'key' });
+  assert.equal(out.n2.mode, 'key');
+  assert.ok(out.n2.zh.includes('Dr. Harry Edwards') && !out.n2.zh.includes('Dear') && !out.n2.zh.includes('great weekend'));
+  assert.ok(seen.some((t) => /Dr\. ZQ0X/.test(t))); // 交给翻译器的是记号，不是人名
+  // 有本地模型：长的让模型写，短的不用
+  const asked = [];
+  const LanguageModel = { availability: async () => 'available', create: async () => ({ prompt: async (t) => { asked.push(t); return '- Optional letter to Dr. Harry Edwards, 1-2 pages, due Dec 11 11:59 PM. Worth up to 5 points.'; } }) };
+  out = await makeNewsZh(pendingNews(news, cache), { env: { Translator, LanguageModel } });
+  assert.equal(asked.length, 1);
+  assert.equal(out.n1.mode, 'key');
+  assert.deepEqual(out.n2, { k: textKey(letter), zh: '中:Optional letter to Dr. Harry Edwards, 1-2 pages, due Dec 11 11:59 PM. Worth up to 5 points.', mode: 'sum' });
+  // 模型要下载的时候：没点"开启"不碰它，点了才用
+  const LM2 = { availability: async () => 'downloadable', create: async () => ({ prompt: async () => 'From the model.' }) };
+  assert.equal((await makeNewsZh([letter], { env: { Translator, LanguageModel: LM2 } })).n2.mode, 'key');
+  assert.equal((await makeNewsZh([letter], { env: { Translator, LanguageModel: LM2 }, download: true })).n2.mode, 'sum');
 });
 
 console.log(process.exitCode ? '\n有测试失败' : `\n全部 ${passed} 个测试通过`);

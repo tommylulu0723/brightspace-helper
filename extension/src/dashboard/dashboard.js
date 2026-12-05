@@ -875,7 +875,7 @@ async function runNewsZh({ click = false } = {}) {
   if (a === 'download' && !click) { zhState = 'download'; renderZhBar(); return; }
   zhState = 'working'; zhProgress = `0 / ${todo.length}`; renderZhBar();
   try {
-    const out = await makeNewsZh(todo, { onProgress: (i, n) => { zhProgress = `${i} / ${n}`; renderZhBar(); } });
+    const out = await makeNewsZh(todo, { download: click, onProgress: (i, n) => { zhProgress = `${i} / ${n}`; renderZhBar(); } });
     if (Object.keys(out).length) {
       const keep = new Set((state.data.news || []).map((n) => n.id));
       const next = Object.fromEntries(Object.entries({ ...(state.newsZh || {}), ...out }).filter(([id]) => keep.has(id)));
@@ -908,7 +908,7 @@ function feedRow(e, now, colors, names) {
       : p;
   }
   const z = isNews ? state.newsZh?.[e.id] : null;
-  const zhEl = z?.zh ? h('p', { class: 'feed-zh' }, h('b', {}, z.mode === 'sum' ? '中文概括' : '中文'), h('span', { 'data-no-tr': '' }, z.zh)) : null;
+  const zhEl = z?.zh ? h('p', { class: 'feed-zh' }, h('b', {}, '中文概括'), h('span', { 'data-no-tr': '' }, z.zh)) : null;
   const link = isNews ? `${BASE_URL}/d2l/home/${e.courseId}` : e.ref;
   return h('div', { class: `feed-row${e.unread ? ' unread' : ''}` },
     h('span', { class: `feed-icon k-${e.kind}`, 'aria-hidden': 'true' }, icon(KIND_ICON[e.kind] || I.chat, 16)),
