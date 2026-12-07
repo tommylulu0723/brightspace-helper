@@ -12,6 +12,7 @@ import { withCustom } from './lib/custom.js';
 import { gradeSummary } from './lib/weighted.js';
 import { findFeed } from './lib/feedfind.js';
 import { scanCalendarFrame, clickCalendarControl } from './lib/feedpage.js';
+import { pendingNews } from './lib/newszh.js';
 import { tr } from './lib/i18n.js';
 import { loadLang } from './lang.js';
 import { parseFirstNotes } from './lib/selfupdate.js';
@@ -810,6 +811,37 @@ async function discoverFeedOnce({ force = false } = {}) {
   }
 }
 
+// 公告的中文概括：汇总页开着的时候它自己会做；这里管"没开汇总页、后台同步到新公告"的情况。
+// 借一个看不见的页面（offscreen document）跑 Chrome 的本地 AI，做完就关掉。最多等 90 秒，超时就先上传没概括的。
+async function newsZhInBackground(data) {
+  if (!chrome.offscreen?.createDocument) return;
+  const { newsZh = {} } = await chrome.storage.local.get('newsZh');
+  const list = pendingNews(data?.news, newsZh, 12).map(({ id, title, text }) => ({ id, title, text }));
+  if (!list.length) return;
+  const url = chrome.runtime.getURL('src/offscreen/zh.html');
+  try {
+    const has = chrome.offscreen.hasDocument ? await chrome.offscreen.hasDocument() : false;
+    if (!has) await chrome.offscreen.createDocument({ url, reasons: ['DOM_PARSER'], justification: '用 Chrome 自带的本地翻译给新公告写中文概括（这个接口只在页面里有）' });
+    // 页面里的脚本要一点时间才开始听消息：没人接就稍等再试
+    let r = null;
+    for (let i = 0; i < 10 && !r; i++) {
+      await new Promise((res) => setTimeout(res, i ? 400 : 150));
+      r = await Promise.race([
+        chrome.runtime.sendMessage({ target: 'offscreen', type: 'zhMake', list }).catch(() => null),
+        new Promise((res) => setTimeout(() => res({ ok: false, reason: 'timeout' }), 90 * 1000))
+      ]);
+    }
+    if (r?.ok && r.out && Object.keys(r.out).length) {
+      const { newsZh: cur = {} } = await chrome.storage.local.get('newsZh');
+      const keep = new Set((data.news || []).map((n) => n.id));
+      await chrome.storage.local.set({ newsZh: Object.fromEntries(Object.entries({ ...cur, ...r.out }).filter(([id]) => keep.has(id))) });
+    }
+    return r;
+  } finally {
+    try { await chrome.offscreen.closeDocument(); } catch { /* 本来就没开着 */ }
+  }
+}
+
 // 手机上打的勾、换的主题：打开弹窗 / 汇总页时马上拉一次，汇总页开着的时候每分钟拉一次（不重新读 Brightspace，很轻）
 let lastCloudPull = 0;
 async function cloudPull() {
@@ -847,7 +879,8 @@ function syncNow(reason, { forceMaterials = false } = {}) {
       const { settings: cur = {} } = await chrome.storage.local.get('settings');
       await notifyDueSoon(withCustom(result, cur));
       await notifyDailyPlan(withCustom(result, cur));
-      cloudSync().catch(() => {}).then(() => discoverFeed()).catch(() => {});
+      // 新公告先在后台写好中文概括再上传，这样不用打开汇总页，手机上也直接有概括
+      newsZhInBackground(result).catch(() => {}).then(() => cloudSync()).catch(() => {}).then(() => discoverFeed()).catch(() => {});
       return { ok: true };
     } catch (e) {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -953,6 +986,7 @@ chrome.idle?.onStateChanged.addListener((state) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.target === 'offscreen') return undefined; // 那是发给后台概括页面的
   if (msg && msg.type === 'sync') {
     syncNow('manual', { forceMaterials: !!msg.forceMaterials }).then(sendResponse);
     return true;
@@ -1016,6 +1050,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg && msg.type === 'cloudSync') {
     cloudSync().then(sendResponse);
+    return true;
+  }
+  if (msg && msg.type === 'zhNow') {
+    // 调试 / 测试用：立刻对现有公告跑一遍后台概括
+    chrome.storage.local.get('data').then(({ data }) => newsZhInBackground(data)).then((r) => sendResponse(r || { ok: false, reason: 'nothing' }), (e) => sendResponse({ ok: false, reason: e.message }));
     return true;
   }
   if (msg && msg.type === 'findFeed') {
