@@ -24,6 +24,7 @@ import { computeGpa, SCALE } from '../lib/gpa.js';
 import { renderHistoryView } from './history.js';
 import { heroCard, examCards, calendarView } from './focus.js';
 import { pendingNews, zhAvailability, makeNewsZh } from '../lib/newszh.js';
+import { exportList, readCourse, buildPack, saveText } from './export.js';
 import { historyView } from '../lib/history.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
@@ -612,17 +613,63 @@ async function startDownload(courseId, modules) {
   if (res?.failed?.length) toast(`${res.ok} 个下载成功，${res.failed.length} 个失败（可能需要先登录 Brightspace）`);
 }
 
+// 导出整门课给 AI：把课件里的文字合成一个文件
+let exporting = null; // { courseId, done, total, title, stop }
+async function exportCourse(courseId, modules) {
+  if (exporting) { toast('正在导出，等这一门做完'); return; }
+  const name = state.data?.courses?.find((c) => c.id === courseId)?.name || String(courseId);
+  const list = exportList(modules);
+  const readable = list.filter((x) => !x.skip).length;
+  if (!readable) { toast('这门课没有能读出文字的课件'); return; }
+  if (!(await confirmDialog({
+    title: `导出「${name}」的课件文字？`,
+    body: `会读 ${readable} 份课件（PDF / Word / PPT），合成一个文件存到"下载"里，你可以直接上传给 AI。大概要 ${Math.max(1, Math.round(readable * 3 / 60))} 分钟，期间别关这个页面。图片和扫描页里的字读不出来。`,
+    ok: '开始导出'
+  }))) return;
+  exporting = { courseId, done: 0, total: list.length, title: '', stop: false };
+  render();
+  try {
+    const { docs, failed, auth } = await readCourse(store, list, {
+      onProgress: (done, total, title) => { exporting = { ...exporting, done, total, title }; renderExportBar(); },
+      shouldStop: () => exporting?.stop
+    });
+    if (!docs.length) { toast(auth ? '要先登录 Brightspace：点右上角"同步"登录后再导出' : '一份都没读出来'); return; }
+    const parts = buildPack(name, docs, failed);
+    for (const p of parts) { saveText(p.name, p.text); await new Promise((r) => setTimeout(r, 400)); }
+    const chars = parts.reduce((n, p) => n + p.text.length, 0);
+    toast(`导出好了：${docs.length} 份课件、约 ${Math.round(chars / 1000)}k 字${parts.length > 1 ? `，分成 ${parts.length} 个文件` : ''}${failed.length ? `；${failed.length} 份没读出来（文件末尾列着）` : ''}`);
+  } catch (e) {
+    toast(`导出出错：${e?.message || e}`);
+  } finally {
+    exporting = null;
+    render();
+  }
+}
+function renderExportBar() {
+  const box = $('exportBar');
+  if (!box) return;
+  if (!exporting) { fill(box); return; }
+  const pct = exporting.total ? Math.round((exporting.done / exporting.total) * 100) : 0;
+  fill(box, h('div', { class: 'export-bar', role: 'status' },
+    h('div', { class: 'body' }, h('strong', {}, `正在导出 ${exporting.done} / ${exporting.total}`), h('span', { class: 'muted', 'data-no-tr': '' }, exporting.title || '')),
+    h('div', { class: 'export-track' }, h('i', { style: `width:${pct}%` })),
+    h('button', { type: 'button', class: 'btn small', onClick: () => { exporting.stop = true; toast('读完手上这份就停，已经读到的会照常导出'); } }, '停止')));
+}
+
 function renderMaterials(ctx) {
   const { now, colors } = ctx;
   $('lectureOnly').checked = ui.lectureOnly;
   const box = $('materials');
   const mats = state.data?.materials || {};
   const dlAll = $('matDownloadAll');
+  const exBtn = $('matExport');
+  renderExportBar();
 
   if (!state.data) {
     $('matTitle').textContent = '课件库';
     $('matSubtitle').textContent = '';
     dlAll.hidden = true;
+    exBtn.hidden = true;
     fill(box, h('div', { class: 'empty' }, h('strong', {}, '还没有数据'), h('span', {}, '登录 Brightspace 并同步后，这里会按课程和章节列出所有课件。')));
     return;
   }
@@ -632,6 +679,7 @@ function renderMaterials(ctx) {
     const total = ctx.courses.reduce((n, c) => n + (mats[c.id]?.files || 0), 0);
     $('matSubtitle').textContent = `${ctx.courses.length} 门课 · ${total} 个文件 · 点课程查看章节`;
     dlAll.hidden = true;
+    exBtn.hidden = true;
     fill(box, h('div', { class: 'course-cards' }, ...ctx.courses.map((c) => {
       const m = mats[c.id];
       const latest = m?.modules.flatMap((x) => x.topics).filter((t) => t.modified).sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified))[0];
@@ -651,7 +699,8 @@ function renderMaterials(ctx) {
         h('div', { class: 'course-card-actions' },
           h('button', { type: 'button', class: 'btn', onClick: () => { ui.course = c.id; saveUi(); render(); } }, '查看章节'),
           h('button', { type: 'button', class: 'btn', disabled: !n, onClick: () => startDownload(c.id, mods) },
-            icon(I.download, 15), ui.lectureOnly ? `讲义（${n}）` : `全部（${n}）`)));
+            icon(I.download, 15), ui.lectureOnly ? `讲义（${n}）` : `全部（${n}）`),
+          h('button', { type: 'button', class: 'btn', disabled: !n || !!exporting, title: '把这门课课件里的文字合成一个文件，方便上传给 AI', onClick: () => exportCourse(c.id, mods) }, icon(I.file, 15), '导出给 AI')));
     })));
     return;
   }
@@ -667,6 +716,11 @@ function renderMaterials(ctx) {
   dlAll.hidden = !fileCount;
   dlAll.textContent = ui.lectureOnly ? `下载全部讲义（${fileCount}）` : `下载全部（${fileCount}）`;
   dlAll.onclick = () => startDownload(ui.course, mods);
+  exBtn.hidden = !fileCount;
+  exBtn.disabled = !!exporting;
+  exBtn.textContent = ui.lectureOnly ? '导出讲义给 AI' : '导出给 AI';
+  exBtn.title = '把课件里的文字合成一个文件，方便上传给 AI';
+  exBtn.onclick = () => exportCourse(ui.course, mods);
 
   if (!mods.length) {
     fill(box, h('div', { class: 'empty' },

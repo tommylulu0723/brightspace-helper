@@ -7,6 +7,18 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.15.0',
+    d: '2026-12-07',
+    items: [
+      '课件库多了"导出给 AI"：把一门课所有课件（PDF / Word / PPT）里的文字合成一个文件，直接上传给 AI 提问',
+      '老师的公告会自动配一段中文概括，后台同步到新公告也会写好再传到手机'
+    ],
+    en: [
+      'New “Export for AI” in Files: combines the text of a whole course’s PDFs, Word and PowerPoint files into one file you can upload to an AI',
+      'Announcements get an automatic Chinese summary, including ones found by background sync'
+    ]
+  },
+  {
     v: '1.14.0',
     d: '2026-12-05',
     items: [

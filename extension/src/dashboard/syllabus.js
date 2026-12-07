@@ -73,8 +73,50 @@ async function inflateRaw(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+/** zip 里有哪些文件（只读目录，不解压） */
+export function zipNames(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return [];
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const out = [];
+  for (let i = 0; i < count && p + 46 <= bytes.length; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const nlen = dv.getUint16(p + 28, true);
+    out.push(dec.decode(bytes.subarray(p + 46, p + 46 + nlen)));
+    p += 46 + nlen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  return out;
+}
+
+/** PowerPoint（.pptx）→ 文字：一页一段，带上演讲者备注 */
+export async function pptxText(bytes, names = zipNames(bytes)) {
+  const num = (n) => Number(/(\d+)\.xml$/.exec(n)?.[1] || 0);
+  const slides = names.filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b));
+  const paras = (xml) => {
+    const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml');
+    return [...doc.getElementsByTagName('*')].filter((n) => n.localName === 'p')
+      .map((p) => [...p.getElementsByTagName('*')].filter((n) => n.localName === 't').map((n) => n.textContent).join('').trim()).filter(Boolean);
+  };
+  const out = [];
+  for (const name of slides) {
+    const xml = await unzipOne(bytes, name);
+    if (!xml) continue;
+    const lines = paras(xml);
+    const i = num(name);
+    let notes = [];
+    const nx = names.includes(`ppt/notesSlides/notesSlide${i}.xml`) ? await unzipOne(bytes, `ppt/notesSlides/notesSlide${i}.xml`) : null;
+    if (nx) notes = paras(nx).filter((l) => !/^\d+$/.test(l));
+    if (lines.length || notes.length) out.push(`[Slide ${i}]\n${lines.join('\n')}${notes.length ? `\n(Speaker notes) ${notes.join(' ')}` : ''}`);
+  }
+  return out.join('\n\n');
+}
+
 /** 从 zip（docx）里取出一个文件 */
-async function unzipOne(bytes, name) {
+export async function unzipOne(bytes, name) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
@@ -138,10 +180,15 @@ export function htmlText(html) {
   return htmlToPlain(String(html || '').replace(/<\/t[dh]>\s*/gi, '   ').replace(/<\/tr>/gi, '\n'));
 }
 
-export async function fileText(file) {
+/** maxPages：PDF 最多读几页（找 syllabus 时 40 页够了；导出整门课要读全） */
+export async function fileText(file, { maxPages = 40 } = {}) {
   const bytes = b64Bytes(file.b64);
-  if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return pdfText(bytes);
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return docxText(bytes);
+  if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return pdfText(bytes, maxPages);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    const names = zipNames(bytes);
+    if (names.some((n) => n.startsWith('ppt/slides/'))) return pptxText(bytes, names);
+    return docxText(bytes);
+  }
   const text = new TextDecoder().decode(bytes.subarray(0, 2_000_000));
   if (/<\s*(html|body|p|div|table|h\d)\b/i.test(text.slice(0, 5000)) || /html/i.test(file.contentType || '')) return htmlText(text);
   // 二进制文件（旧版 .doc、图片…）读不了
