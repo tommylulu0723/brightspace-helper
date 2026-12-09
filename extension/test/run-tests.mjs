@@ -295,6 +295,29 @@ await test('Brightspace 突然读不到作业 / 测验 / 日历（404）：上�
   assert.ok(again.items.every((i) => !i.stale));
   assert.deepEqual(real(again.items), real(first.items));
 });
+await test('zip 打包：结构合法、中文文件名、同名文件自动改名、路径不能跳出去', async () => {
+  const { zipParts, crc32, uniquePaths } = await import('../src/lib/zip.js');
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  assert.deepEqual(uniquePaths(['a/x.pdf', 'a/x.pdf', 'A/X.pdf', '../../etc/passwd', '/abs/y', 'noext', 'noext']), ['a/x.pdf', 'a/x (2).pdf', 'A/X (3).pdf', 'etc/passwd', 'abs/y', 'noext', 'noext (2)']);
+  const files = [{ path: '课程/第一周/讲义 1.pdf', bytes: new TextEncoder().encode('hello pdf') }, { path: '课程/第一周/讲义 1.pdf', bytes: new Uint8Array([1, 2, 3]) }, { path: '课程/empty.txt', bytes: new Uint8Array(0) }];
+  const buf = Buffer.concat(zipParts(files, new Date(2026, 11, 8, 23, 20, 10)).map((p) => Buffer.from(p)));
+  const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path'); const cp = await import('node:child_process');
+  const f = path.join(os.tmpdir(), `ch-zip-${process.pid}.zip`);
+  fs.writeFileSync(f, buf);
+  const out = cp.execFileSync('python3', ['-c', 'import zipfile,sys,json; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([z.testzip(), [(i.filename, i.file_size) for i in z.infolist()], z.read(z.namelist()[0]).decode()]))', f]).toString();
+  fs.unlinkSync(f);
+  assert.deepEqual(JSON.parse(out), [null, [['课程/第一周/讲义 1.pdf', 9], ['课程/第一周/讲义 1 (2).pdf', 3], ['课程/empty.txt', 0]], 'hello pdf']);
+});
+await test('清理已下载：只挑课程助手自己下载到这门课文件夹里的，别的课、别人下的、名字相近的都不动', async () => {
+  const { ownDownloads } = await import('../src/lib/zip.js');
+  const d = (filename, o = {}) => ({ id: filename, filename, byExtensionId: 'me', state: 'complete', exists: true, ...o });
+  const all = [d('C:\\Users\\t\\Downloads\\Brightspace\\Writing as Inquiry\\Week 1\\a.pdf'), d('C:\\Users\\t\\Downloads\\brightspace\\writing as inquiry\\b.pdf'),
+    d('/home/t/Downloads/Brightspace/Writing as Inquiry 2/c.pdf'), d('/home/t/Downloads/Brightspace/Other/d.pdf'), d('/home/t/Downloads/Writing as Inquiry/e.pdf'),
+    d('/home/t/Downloads/Brightspace/Writing as Inquiry/f.pdf', { byExtensionId: 'other' }), d('/home/t/Downloads/Brightspace/Writing as Inquiry/g.pdf', { byExtensionId: undefined }),
+    d('/home/t/Downloads/Brightspace/Writing as Inquiry/h.pdf', { exists: false }), d('/home/t/Downloads/Brightspace/Writing as Inquiry/i.pdf', { state: 'interrupted' })];
+  assert.deepEqual(ownDownloads(all, 'Brightspace/Writing as Inquiry', 'me').map((x) => x.filename.slice(-5)), ['a.pdf', 'b.pdf']);
+  for (const bad of ['', 'Brightspace', 'Brightspace/', 'Brightspace/..', 'Downloads/Writing as Inquiry', 'Brightspace/Writing as Inquiry/Week 1', null]) assert.deepEqual(ownDownloads(all, bad, 'me'), [], String(bad));
+});
 
 console.log('课件库');
 await test('目录整理：章节、排序、过滤隐藏和内部工具链接', async () => {

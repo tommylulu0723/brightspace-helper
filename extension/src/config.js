@@ -7,6 +7,22 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.16.0',
+    d: '2026-12-08',
+    items: [
+      '课件"下载全部"改成打包成一个 zip（按章节分好文件夹），不再一个一个弹下载',
+      '新增"清理已下载"：一键删掉以前一个一个下载到电脑上的某门课的文件',
+      '按钮改了名字更好分：「原文件 zip」是原来的 PDF / PPT，「文字版给 AI」是只要文字、合成一个文件',
+      '同步时 Brightspace 临时不给数据，不会再把原来的作业清空'
+    ],
+    en: [
+      '“Download all” now packs a course’s files into one zip (folders by module) instead of many separate downloads',
+      'New “Clean up downloads”: delete a course’s files that were previously downloaded one by one',
+      'Clearer button names: “Files zip” is the original PDFs / slides, “Text for AI” is text only in one file',
+      'If Brightspace temporarily returns nothing during a sync, your existing assignments are no longer wiped'
+    ]
+  },
+  {
     v: '1.15.0',
     d: '2026-12-07',
     items: [

@@ -24,7 +24,8 @@ import { computeGpa, SCALE } from '../lib/gpa.js';
 import { renderHistoryView } from './history.js';
 import { heroCard, examCards, calendarView } from './focus.js';
 import { pendingNews, zhAvailability, makeNewsZh } from '../lib/newszh.js';
-import { exportList, readCourse, buildPack, saveText } from './export.js';
+import { exportList, readCourse, buildPack, saveText, saveBlob, safeFile } from './export.js';
+import { zipParts } from '../lib/zip.js';
 import { historyView } from '../lib/history.js';
 import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './syllabus.js';
 import { REQUIRE_LOGIN } from '../config.js';
@@ -608,15 +609,65 @@ function filesFor(courseId, { lectureOnly = ui.lectureOnly, q = ui.q } = {}) {
   return out;
 }
 
+// 下载原文件：整门课打成一个 zip（以前是一个一个存，一门课几十个文件会把"下载"刷屏）
+const ZIP_MAX = 1500 * 1024 * 1024; // 一个包最多这么大，再大浏览器内存吃不消
 async function startDownload(courseId, modules) {
-  const name = state.data?.courses?.find((c) => c.id === courseId)?.name || courseId;
+  if (exporting) { toast('正在打包 / 导出，等这一门做完'); return; }
+  const name = state.data?.courses?.find((c) => c.id === courseId)?.name || String(courseId);
   const files = [];
-  for (const m of modules) for (const t of m.topics) if (t.kind === 'file' && t.download) files.push({ url: t.download, filename: downloadPath(name, m.path, t) });
+  for (const m of modules) for (const t of m.topics) if (t.kind === 'file' && t.download) files.push({ t, path: downloadPath(name, m.path, t).replace(/^Brightspace\//, '') });
   if (!files.length) { toast('没有可以下载的文件'); return; }
-  if (files.length > 40 && !(await confirmDialog({ title: `下载 ${files.length} 个文件？`, body: `会保存到 下载/Brightspace/${name}/`, ok: '开始下载' }))) return;
-  toast(`开始下载 ${files.length} 个文件 → 下载/Brightspace/${name}/`);
-  const res = await store.download(files);
-  if (res?.failed?.length) toast(`${res.ok} 个下载成功，${res.failed.length} 个失败（可能需要先登录 Brightspace）`);
+  if (!(await confirmDialog({
+    title: `把 ${files.length} 个文件打成一个 zip？`,
+    body: `「${name}」的课件原文件会打包成一个 zip 存到"下载"里（按章节分好文件夹）。大概要 ${Math.max(1, Math.round(files.length * 3 / 60))} 分钟，期间别关这个页面。`,
+    ok: '开始打包'
+  }))) return;
+  exporting = { courseId, done: 0, total: files.length, title: '', stop: false, label: '正在打包' };
+  render();
+  const got = [];
+  const failed = [];
+  let size = 0;
+  let auth = false;
+  try {
+    for (const f of files) {
+      if (exporting.stop) break;
+      exporting = { ...exporting, title: f.t.title }; renderExportBar();
+      let res;
+      try { res = await store.fetchFile(f.t.download); } catch (e) { res = { ok: false, error: e?.message }; }
+      if (res?.ok) {
+        const bytes = Uint8Array.from(atob(res.file.b64), (c) => c.charCodeAt(0));
+        if (size + bytes.length > ZIP_MAX) { failed.push(`${f.t.title}（包已经太大）`); } else { got.push({ path: f.path, bytes }); size += bytes.length; }
+      } else {
+        if (res?.code === 'AUTH_REQUIRED') { auth = true; break; }
+        failed.push(`${f.t.title}（${/太大/.test(res?.error || '') ? '超过 20MB，请单独下载' : '没读到'}）`);
+      }
+      exporting = { ...exporting, done: exporting.done + 1 }; renderExportBar();
+    }
+    if (!got.length) { toast(auth ? '要先登录 Brightspace：点右上角"同步"登录后再下载' : '一个文件都没读到'); return; }
+    if (failed.length) got.push({ path: `${name.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60)}/没下载到的文件.txt`, bytes: new TextEncoder().encode(failed.join('\r\n')) });
+    saveBlob(`${safeFile(name)} - 课件.zip`, new Blob(zipParts(got), { type: 'application/zip' }));
+    toast(`打包好了：${got.length - (failed.length ? 1 : 0)} 个文件、${size < 10485760 ? Math.max(0.1, Math.round(size / 104857.6) / 10) : Math.round(size / 1048576)} MB${failed.length ? `；${failed.length} 个没下载到（包里有清单）` : ''}`);
+  } catch (e) {
+    toast(`打包出错：${e?.message || e}`);
+  } finally {
+    exporting = null;
+    render();
+  }
+}
+
+// 清理以前"一个一个下载"留在 下载/Brightspace/课程名/ 里的文件
+async function cleanDownloads(courseId) {
+  const name = state.data?.courses?.find((c) => c.id === courseId)?.name || String(courseId);
+  const folder = downloadPath(name, [], { title: 'x' }).split('/').slice(0, 2).join('/');
+  const found = await store.dlFind?.(folder);
+  if (!found?.n) { toast('没找到课程助手下载过的这门课的文件'); return; }
+  if (!(await confirmDialog({
+    title: `删除 ${found.n} 个已下载的文件？`,
+    body: `会从电脑上删掉课程助手下载到"下载/${folder}/"里的 ${found.n} 个文件（${Math.max(1, Math.round(found.bytes / 1024 / 1024))} MB）。删了不能恢复，需要的话可以重新下载。你自己放进去的文件、别处的文件不会动。`,
+    ok: '删除', danger: true
+  }))) return;
+  const r = await store.dlRemove(folder);
+  toast(r?.ok ? `删掉了 ${r.removed} 个文件（空文件夹要自己删一下）` : `没删成：${r?.error || ''}`);
 }
 
 // 导出整门课给 AI：把课件里的文字合成一个文件
@@ -657,9 +708,9 @@ function renderExportBar() {
   if (!exporting) { fill(box); return; }
   const pct = exporting.total ? Math.round((exporting.done / exporting.total) * 100) : 0;
   fill(box, h('div', { class: 'export-bar', role: 'status' },
-    h('div', { class: 'body' }, h('strong', {}, `正在导出 ${exporting.done} / ${exporting.total}`), h('span', { class: 'muted', 'data-no-tr': '' }, exporting.title || '')),
+    h('div', { class: 'body' }, h('strong', {}, `${exporting.label || '正在导出'} ${exporting.done} / ${exporting.total}`), h('span', { class: 'muted', 'data-no-tr': '' }, exporting.title || '')),
     h('div', { class: 'export-track' }, h('i', { style: `width:${pct}%` })),
-    h('button', { type: 'button', class: 'btn small', onClick: () => { exporting.stop = true; toast('读完手上这份就停，已经读到的会照常导出'); } }, '停止')));
+    h('button', { type: 'button', class: 'btn small', onClick: () => { exporting.stop = true; toast('做完手上这份就停，已经读到的会照常保存'); } }, '停止')));
 }
 
 function renderMaterials(ctx) {
@@ -676,6 +727,7 @@ function renderMaterials(ctx) {
     $('matSubtitle').textContent = '';
     dlAll.hidden = true;
     exBtn.hidden = true;
+    $('matClean').hidden = true;
     fill(box, h('div', { class: 'empty' }, h('strong', {}, '还没有数据'), h('span', {}, '登录 Brightspace 并同步后，这里会按课程和章节列出所有课件。')));
     return;
   }
@@ -686,6 +738,7 @@ function renderMaterials(ctx) {
     $('matSubtitle').textContent = `${ctx.courses.length} 门课 · ${total} 个文件 · 点课程查看章节`;
     dlAll.hidden = true;
     exBtn.hidden = true;
+    $('matClean').hidden = true;
     fill(box, h('div', { class: 'course-cards' }, ...ctx.courses.map((c) => {
       const m = mats[c.id];
       const latest = m?.modules.flatMap((x) => x.topics).filter((t) => t.modified).sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified))[0];
@@ -704,9 +757,9 @@ function renderMaterials(ctx) {
         latest ? h('div', { class: 'course-card-latest', title: latest.title }, `最近更新：${latest.title}（${shortDate(latest.modified)}）`) : null,
         h('div', { class: 'course-card-actions' },
           h('button', { type: 'button', class: 'btn', onClick: () => { ui.course = c.id; saveUi(); render(); } }, '查看章节'),
-          h('button', { type: 'button', class: 'btn', disabled: !n, onClick: () => startDownload(c.id, mods) },
-            icon(I.download, 15), ui.lectureOnly ? `讲义（${n}）` : `全部（${n}）`),
-          h('button', { type: 'button', class: 'btn', disabled: !n || !!exporting, title: '把这门课课件里的文字合成一个文件，方便上传给 AI', onClick: () => exportCourse(c.id, mods) }, icon(I.file, 15), '导出给 AI')));
+          h('button', { type: 'button', class: 'btn', disabled: !n || !!exporting, title: '原文件（PDF / PPT…）打成一个 zip，自己留着看', onClick: () => startDownload(c.id, mods) },
+            icon(I.download, 15), ui.lectureOnly ? `讲义 zip（${n}）` : `原文件 zip（${n}）`),
+          h('button', { type: 'button', class: 'btn', disabled: !n || !!exporting, title: '只要文字：把课件里的文字合成一个文件，上传给 AI 提问用', onClick: () => exportCourse(c.id, mods) }, icon(I.file, 15), '文字版给 AI')));
     })));
     return;
   }
@@ -720,12 +773,17 @@ function renderMaterials(ctx) {
   const mods = filesFor(ui.course);
   const fileCount = mods.reduce((k, x) => k + x.topics.filter((t) => t.kind === 'file').length, 0);
   dlAll.hidden = !fileCount;
-  dlAll.textContent = ui.lectureOnly ? `下载全部讲义（${fileCount}）` : `下载全部（${fileCount}）`;
+  dlAll.textContent = ui.lectureOnly ? `讲义原文件 zip（${fileCount}）` : `原文件 zip（${fileCount}）`;
   dlAll.onclick = () => startDownload(ui.course, mods);
   exBtn.hidden = !fileCount;
   exBtn.disabled = !!exporting;
-  exBtn.textContent = ui.lectureOnly ? '导出讲义给 AI' : '导出给 AI';
-  exBtn.title = '把课件里的文字合成一个文件，方便上传给 AI';
+  exBtn.textContent = ui.lectureOnly ? '讲义文字版给 AI' : '文字版给 AI';
+  exBtn.title = '只要文字：把课件里的文字合成一个文件，上传给 AI 提问用';
+  const cl = $('matClean');
+  cl.hidden = store.demo;
+  cl.onclick = () => cleanDownloads(ui.course);
+  dlAll.disabled = !!exporting;
+  dlAll.title = '原文件（PDF / PPT…）打成一个 zip，自己留着看';
   exBtn.onclick = () => exportCourse(ui.course, mods);
 
   if (!mods.length) {

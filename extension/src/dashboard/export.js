@@ -86,13 +86,14 @@ export async function readCourse(store, list, { onProgress, shouldStop } = {}) {
 }
 
 /** 存成文件（浏览器的"下载"） */
-export function saveText(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+export function saveText(name, text) { saveBlob(name, new Blob([text], { type: 'text/markdown;charset=utf-8' })); }
+export function saveBlob(name, blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

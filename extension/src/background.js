@@ -1,4 +1,5 @@
 // 后台：每 30 分钟同步一次；更新图标角标；到期提醒、每日计划、课件 / 公告 / 成绩 / 截止时间变动提醒。
+import { ownDownloads } from './lib/zip.js';
 import { BASE_URL, createClient, AuthRequiredError, LOGIN_URL_RE } from './lib/api.js';
 import { runSync } from './lib/sync.js';
 import { badgeCount, isDone, formatDue } from './lib/format.js';
@@ -589,6 +590,12 @@ async function notifyLoginExpired() {
   await chrome.storage.local.set({ loginNotifiedAt: new Date().toISOString() });
 }
 
+// 课程助手自己下载到 下载/Brightspace/<课程文件夹>/ 里、现在还在硬盘上的文件。
+// 只认"这个插件发起的下载" + "路径在那个文件夹里"，绝不碰别的文件。
+async function downloadedIn(folder) {
+  return ownDownloads(await chrome.downloads.search({ limit: 0 }), folder, chrome.runtime.id);
+}
+
 // 课件下载：按"Brightspace/课程/章节/文件名"存到下载文件夹，一个一个来，避免一下子冲爆
 let downloadQueue = Promise.resolve();
 function downloadFiles(files) {
@@ -1055,6 +1062,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg && msg.type === 'zhNow') {
     // 调试 / 测试用：立刻对现有公告跑一遍后台概括
     chrome.storage.local.get('data').then(({ data }) => newsZhInBackground(data)).then((r) => sendResponse(r || { ok: false, reason: 'nothing' }), (e) => sendResponse({ ok: false, reason: e.message }));
+    return true;
+  }
+  if (msg && (msg.type === 'dlFind' || msg.type === 'dlRemove')) {
+    downloadedIn(msg.folder).then(async (list) => {
+      if (msg.type === 'dlFind') { sendResponse({ ok: true, n: list.length, bytes: list.reduce((a, d) => a + (d.fileSize || 0), 0) }); return; }
+      let removed = 0;
+      for (const d of list) {
+        try { await chrome.downloads.removeFile(d.id); removed++; } catch { /* 文件已经不在了 */ }
+        try { await chrome.downloads.erase({ id: d.id }); } catch { /* ignore */ }
+      }
+      sendResponse({ ok: true, removed });
+    }, (e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
   if (msg && msg.type === 'findFeed') {

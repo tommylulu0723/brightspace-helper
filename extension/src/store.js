@@ -24,6 +24,8 @@ export function createStore() {
       cloudSync: () => chrome.runtime.sendMessage({ type: 'cloudSync' }),
       findFeed: () => chrome.runtime.sendMessage({ type: 'findFeed' }),
       download: (files) => chrome.runtime.sendMessage({ type: 'download', files }),
+      dlFind: (folder) => chrome.runtime.sendMessage({ type: 'dlFind', folder }),
+      dlRemove: (folder) => chrome.runtime.sendMessage({ type: 'dlRemove', folder }),
       openDashboard: (view) => chrome.runtime.sendMessage({ type: 'openDashboard', view }),
       version: () => chrome.runtime.getManifest().version,
       reload: () => chrome.runtime.sendMessage({ type: 'reload' }),
