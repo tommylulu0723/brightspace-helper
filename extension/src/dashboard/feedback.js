@@ -13,7 +13,7 @@ export function buildDiagnostics(state, store) {
     lang: getLang(),
     browser: navigator.userAgent,
     lastSync: d?.lastSync, status: state.status, requestCount: d?.requestCount, usingFallback: d?.usingFallback,
-    warnings: d?.warnings,
+    warnings: d?.warnings, quiet: d?.quiet, partial: d?.partial, historyCount: d?.history?.length,
     account: state.cloud?.token ? { user: state.cloud.user?.email, verify: state.cloud.user?.verify?.status, error: state.cloud.error, verifyError: state.cloud.verifyError, lastCloudSync: state.cloud.lastCloudSync } : null,
     courses: { syncing: (d?.courses || []).map((c) => c.name), hidden: state.settings?.hiddenCourseIds, added: state.settings?.addedCourseIds },
     items: (d?.items || []).map((it) => ({ course: names[it.courseId], title: it.title, type: it.type, due: it.due, status: it.status, manual: state.overrides?.[it.id] ?? null, sources: it.sources, signals: it.signals, custom: it.custom || undefined })),

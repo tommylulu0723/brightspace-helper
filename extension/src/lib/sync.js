@@ -121,8 +121,19 @@ async function pool(items, size, fn) {
 
 function soft(err, warnings, label) {
   if (err instanceof AuthRequiredError) throw err;
-  if (err instanceof ApiError && (err.status === 403 || err.status === 404)) return;
+  // 403 / 404 多半是"这门课没开这个功能"，不算警告——但要记下来：
+  // 如果是 Brightspace 那边出了状况（接口改了、临时抽风），不能悄悄地把读不到当成"没有"
+  if (err instanceof ApiError && (err.status === 403 || err.status === 404)) { (warnings.quiet ||= []).push(`${label}：${err.status}`); return; }
   warnings.push(`${label}：${err.message}`);
+}
+
+/**
+ * 某门课的某一类（作业 / 测验 / 日历）这次没读到：把上次同步到的那些先留着，别让它们凭空消失。
+ * 只留还在时间范围里的；带上 stale 标记，界面上会说明"这部分是上次的数据"。
+ */
+function keepPrev(ctx, c, source) {
+  const list = (ctx.prevItems || []).filter((it) => String(it.courseId) === String(c.id) && !it.custom && (it.sources || [it.source]).includes(source) && inWindow(it.due, ctx.from, ctx.to));
+  if (list.length) { ctx.kept.push(...list); ctx.keptWhy.add(`${c.name}：${{ dropbox: '作业', quiz: '测验', calendar: '日历', content: '课件里的待办' }[source]}`); }
 }
 
 function lazy(fn) {
@@ -183,6 +194,7 @@ async function syncCourse(c, ctx) {
       });
     }
   } catch (e) {
+    keepPrev(ctx, c, 'dropbox');
     soft(e, warnings, `${c.name} 作业`);
   }
 
@@ -208,6 +220,7 @@ async function syncCourse(c, ctx) {
       });
     }
   } catch (e) {
+    keepPrev(ctx, c, 'quiz');
     soft(e, warnings, `${c.name} 测验`);
   }
 
@@ -227,6 +240,7 @@ async function syncCourse(c, ctx) {
       });
     }
   } catch (e) {
+    keepPrev(ctx, c, 'calendar');
     soft(e, warnings, `${c.name} 日历`);
   }
 }
@@ -295,6 +309,9 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
     prevSubAt: prev.submittedAt || {},
     submittedAt: {},
     prevMaterials: prev.materials || {},
+    prevItems: prev.items || [],
+    kept: [],
+    keptWhy: new Set(),
     submittedKeys: new Set(),
     news: [],
     grades: {},
@@ -336,12 +353,28 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
         }
       }
     } catch (e) {
+      for (const c of active) keepPrev(ctx, c, 'content');
       soft(e, warnings, '课件进度');
     }
   }
 
   const known = new Set(active.map((c) => c.id));
-  const items = mergeItems(ctx.raw.filter((r) => known.has(String(r.courseId))));
+  let items = mergeItems(ctx.raw.filter((r) => known.has(String(r.courseId))));
+  // 这次没读到的那几类：把上次的补回来（这次读到了同一项的就用新的）
+  const have = new Set(items.flatMap((it) => it.ids || [it.id]));
+  const seenKept = new Set();
+  const kept = ctx.kept.filter((it) => known.has(String(it.courseId)) && !(it.ids || [it.id]).some((id) => have.has(id)) && !seenKept.has(it.id) && seenKept.add(it.id)).map((it) => ({ ...it, stale: true }));
+  // 保险：一下子少了一大半、而且这次有接口没读到 —— 多半是 Brightspace 那边的问题，不是真的没作业了。整份先沿用上次的
+  const prevReal = (prev.items || []).filter((it) => !it.custom && inWindow(it.due, ctx.from, ctx.to) && known.has(String(it.courseId)));
+  const quiet = warnings.quiet || [];
+  let keptAll = false;
+  if (prevReal.length >= 6 && items.length + kept.length < prevReal.length * 0.4 && (quiet.length || warnings.length)) {
+    const have2 = new Set([...items, ...kept].flatMap((it) => it.ids || [it.id]));
+    kept.push(...prevReal.filter((it) => !(it.ids || [it.id]).some((id) => have2.has(id))).map((it) => ({ ...it, stale: true })));
+    keptAll = true;
+  }
+  if (kept.length) items = [...items, ...kept].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+  const partial = kept.length ? { n: kept.length, why: [...ctx.keptWhy].slice(0, 8), all: keptAll } : null;
 
   return {
     user: me ? {
@@ -367,6 +400,9 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
     history: mergeHistory(prev.history, items, now),
     lastSync: now.toISOString(),
     warnings,
+    // quiet：被当成"这门课没有这个功能"而没算警告的 403 / 404（排查"数据突然没了"时要看）
+    quiet: quiet.slice(0, 40),
+    partial,
     requestCount: client.requestCount,
     usingFallback: client.usingFallback
   };

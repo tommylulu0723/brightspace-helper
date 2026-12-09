@@ -276,6 +276,25 @@ await test('两种方式都没登录 → 报"需要登录"', async () => {
   const client = createClient({ fetcher: mockServer({ loggedIn: false }).fetcher, fallbackFetcher: async () => { throw new Error('no tab'); } });
   await assert.rejects(runSync({ client, now: NOW }), (e) => e.code === 'AUTH_REQUIRED');
 });
+await test('Brightspace 突然读不到作业 / 测验 / 日历（404）：上次的数据先留着，并且说明没读全', async () => {
+  const first = (await fullSync()).res;
+  assert.ok(first.items.length > 5);
+  assert.equal(first.partial, null);
+  // 第二次：所有"作业 / 测验 / 日历 / 待办"接口都 404（比如接口改了、Brightspace 抽风）
+  const srv = mockServer();
+  const broken = async (path, opt) => (/dropbox|quizzes|calendar|overdueItems|myItems|content\/myItems|updates/.test(path) ? { ok: false, status: 404, url: path, json: async () => ({}), text: async () => '' } : srv.fetcher(path, opt));
+  const res = await runSync({ client: createClient({ fetcher: broken }), now: NOW, prev: first });
+  const real = (list) => list.filter((i) => !i.custom).map((i) => i.id).sort();
+  assert.deepEqual(real(res.items), real(first.items), '一项都没丢');
+  assert.ok(res.items.every((i) => i.stale), '都标了"这是上次的"');
+  assert.ok(res.partial && res.partial.n === first.items.length);
+  assert.ok(res.quiet.length > 0, '被忽略的 404 记进了诊断');
+  // 恢复正常后：标记消失，数据是新的
+  const again = await runSync({ client: createClient({ fetcher: mockServer().fetcher }), now: NOW, prev: res });
+  assert.equal(again.partial, null);
+  assert.ok(again.items.every((i) => !i.stale));
+  assert.deepEqual(real(again.items), real(first.items));
+});
 
 console.log('课件库');
 await test('目录整理：章节、排序、过滤隐藏和内部工具链接', async () => {

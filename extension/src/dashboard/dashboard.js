@@ -294,6 +294,12 @@ function renderDeadlines(ctx) {
   $('statOverdue').textContent = data ? s.overdue : '–';
   $('statUnverified').textContent = data ? s.unverified : '–';
 
+  // 这次同步有些东西没从 Brightspace 读到：说清楚现在看到的有一部分是上次的，别让人以为作业凭空没了 / 都还在
+  const part = data?.partial;
+  fill($('partialBar'), part ? h('div', { class: 'partial-bar', role: 'status' },
+    h('div', { class: 'body' }, h('strong', {}, part.all ? '这次同步没读全，先显示上次的数据' : `这次有 ${part.n} 项没从 Brightspace 读到，先保留上次的`),
+      h('span', { class: 'muted' }, `${part.why?.length ? `${part.why.join('、')}。` : ''}可能是 Brightspace 暂时有问题，过一会儿再点"同步"；一直这样的话在设置里点"复制诊断信息"发给开发者。`)),
+    h('button', { type: 'button', class: 'btn small', onClick: () => $('syncBtn')?.click() }, '再同步一次')) : null);
   renderFeedPrompt();
   renderPlan(byCourse, ctx);
   const exams = data ? examCards(byCourse, {
