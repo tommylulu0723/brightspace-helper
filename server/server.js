@@ -10,17 +10,17 @@ import {
 } from './lib/auth.js';
 import { namesMatch, displayName } from './lib/names.js';
 import { sendMail, smtpConfigured } from './lib/mailer.js';
-import { pickReminders, pruneSent, buildReminderEmail, itemKey, fmtDue } from './lib/reminders.js';
+import { pickReminders, pruneSent, buildReminderEmail, itemKey } from './lib/reminders.js';
 import { staleCheck, upcomingFrom, buildStaleEmail } from './lib/stale.js';
 import { checkFeedUrl, parseIcs, feedItems, applyFeed, fetchFeed } from './lib/feed.js';
-import { newVapidKeys, checkEndpoint, ping, PUSH_KINDS, prefsOf, diffSnapshots, feedNotes, deadlineNote } from './lib/push.js';
+import { newVapidKeys, checkEndpoint, ping, PUSH_KINDS, prefsOf, diffSnapshots, feedNotes, deadlineNote, pickCountdowns, leadsOf, cleanLeads, cleanTz, fillDue } from './lib/push.js';
 
 // 和插件共用"是否已完成"的判断：Docker 里在 ./shared/lib，源码里在 ../extension/src/lib
 const __here = path.dirname(fileURLToPath(import.meta.url));
 const FORMAT_JS = [path.join(__here, 'shared/lib/format.js'), path.join(__here, '../extension/src/lib/format.js')].find((f) => fs.existsSync(f));
 const { isDone } = await import(FORMAT_JS);
 
-export const SERVER_VERSION = '1.3.0';
+export const SERVER_VERSION = '1.4.0';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_IDLE_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
@@ -241,7 +241,8 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     const a = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.exec(D().settings.mail?.from || '')?.[0] || D().users.find((u) => u.role === 'admin' && !u.disabled)?.email || D().users[0]?.email;
     return a ? `mailto:${a}` : (D().settings.siteUrl || 'https://example.com');
   };
-  const fmtDueFor = (u) => (iso) => fmtDue(iso, new Date(), u.lang);
+  // 通知里的时间先留个 {due}，手机来取的时候再按那台设备自己的时区写
+  const fmtDueFor = () => () => '{due}';
   /** 给一个用户发通知：按他的开关筛掉不要的类型，写进他的待取队列，再挨个设备"敲门" */
   let lastPushError = '';
   async function notify(u, notes, now = Date.now()) {
@@ -251,7 +252,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     const st = db.readState(u.id);
     const q = st.pushQueue || [];
     let seq = st.pushSeq || 0;
-    for (const n of list) q.push({ seq: ++seq, at: new Date(now).toISOString(), kind: n.kind, title: String(n.title || '').slice(0, 120), body: String(n.body || '').slice(0, 240), page: n.page || 'todo' });
+    for (const n of list) q.push({ seq: ++seq, at: new Date(now).toISOString(), kind: n.kind, title: String(n.title || '').slice(0, 120), body: String(n.body || '').slice(0, 240), page: n.page || 'todo', ...(n.due ? { due: n.due } : {}) });
     st.pushQueue = q.slice(-40);
     st.pushSeq = seq;
     db.writeState(u.id, st);
@@ -269,11 +270,12 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     db.save();
     return okN;
   }
+  const pushInfoOf = (u) => ({ devices: u.pushSubs?.length || 0, prefs: prefsOf(u), leads: leadsOf(u) });
   async function pushDeadlines(u, now) {
     if (!u.pushSubs?.length || !prefsOf(u).deadline) return false;
     const st = db.readState(u.id);
     if (!st.snapshot) return false;
-    const picks = pickReminders({ snapshot: st.snapshot, overrides: st.overrides || {}, hiddenCourseIds: st.settings?.hiddenCourseIds || [], sent: st.pushed || {}, prefs: {}, now, isDone });
+    const picks = pickCountdowns({ snapshot: st.snapshot, overrides: st.overrides || {}, hiddenCourseIds: st.settings?.hiddenCourseIds || [], sent: st.pushed || {}, leads: leadsOf(u), now, isDone, itemKey });
     if (!picks.length) return false;
     // 先记"发过了"再发：推送服务偶尔慢，免得下一轮又发一遍
     const fresh = db.readState(u.id);
@@ -281,7 +283,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     for (const p of picks) done[`${itemKey(p.item)}|${p.window}`] = now.toISOString();
     fresh.pushed = done;
     db.writeState(u.id, fresh);
-    await notify(u, [deadlineNote(picks, { lang: u.lang, fmtDue: fmtDueFor(u) })], now.getTime());
+    await notify(u, [deadlineNote(picks, { lang: u.lang })], now.getTime());
     return true;
   }
 
@@ -297,12 +299,15 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     if (!endpoint) throw new HttpError(400, '这个设备的推送地址不认识');
     // 同一个地址只属于一个账号（换账号登录时从旧账号上摘掉）
     for (const o of D().users) if (o.pushSubs?.some((x) => x.endpoint === endpoint) && o.id !== user.id) o.pushSubs = o.pushSubs.filter((x) => x.endpoint !== endpoint);
+    const had = (user.pushSubs || []).find((x) => x.endpoint === endpoint);
     const subs = (user.pushSubs || []).filter((x) => x.endpoint !== endpoint);
     const st = db.readState(user.id);
-    subs.push({ endpoint, at: new Date().toISOString(), ua: str(req.headers['user-agent'], 160), cursor: st.pushSeq || 0 });
+    // tz：这台设备自己的时区（通知里的"几点截止"按它写）；每次打开手机页面都会报一次，出门旅行也跟着变
+    const tz = cleanTz(body.tz) || had?.tz || '';
+    subs.push({ ...(had || { at: new Date().toISOString(), cursor: st.pushSeq || 0 }), endpoint, ua: str(req.headers['user-agent'], 160), ...(tz ? { tz } : {}) });
     user.pushSubs = subs.slice(-5);
     db.save();
-    return { ok: true, devices: user.pushSubs.length, prefs: prefsOf(user) };
+    return { ok: true, ...pushInfoOf(user) };
   });
   route('POST', '/api/push/unsubscribe', ({ req, body }) => {
     const { user } = authenticate(req);
@@ -330,7 +335,8 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     const st = db.readState(user.id);
     const notes = (st.pushQueue || []).filter((n) => n.seq > (sub.cursor || 0)).slice(-4);
     if (notes.length) { sub.cursor = notes[notes.length - 1].seq; db.save(); }
-    return { notes: notes.map(({ seq, at, kind, title, body: b, page }) => ({ id: seq, at, kind, title, body: b, page })), lang: user.lang || 'zh' };
+    const o = { now: Date.now(), lang: user.lang || 'zh', tz: sub.tz };
+    return { notes: notes.map(({ seq, at, kind, title, body: b, page, due }) => ({ id: seq, at, kind, title: fillDue(title, due, o), body: fillDue(b, due, o), page })), lang: user.lang || 'zh' };
   });
   }
 
@@ -488,7 +494,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
 
   route('GET', '/api/me', ({ req }) => {
     const { user } = authenticate(req);
-    return { user: publicUser(user), feed: feedInfo(user), push: { devices: user.pushSubs?.length || 0, prefs: prefsOf(user) }, flags: flagsFor(), announcement: D().settings.announcement || '' };
+    return { user: publicUser(user), feed: feedInfo(user), push: pushInfoOf(user), flags: flagsFor(), announcement: D().settings.announcement || '' };
   });
 
   route('PATCH', '/api/me', async ({ req, body }) => {
@@ -512,6 +518,19 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
     if (body.push && typeof body.push === 'object') {
       const cur = prefsOf(user);
       user.pushPrefs = Object.fromEntries(PUSH_KINDS.map((k) => [k, (body.push[k] ?? cur[k]) !== false]));
+      const leads = cleanLeads(body.push.leads);
+      if (leads) {
+        user.pushLeads = leads;
+        // 刚改了档位：已经在新档位里面的那些事项算"提醒过了"，不然一改设置就会一口气弹一串
+        const st = db.readState(user.id);
+        if (st.snapshot) {
+          const now = new Date();
+          const done = pruneSent(st.pushed || {}, now);
+          for (const p of pickCountdowns({ snapshot: st.snapshot, overrides: st.overrides || {}, hiddenCourseIds: st.settings?.hiddenCourseIds || [], sent: done, leads, now, isDone, itemKey })) done[`${itemKey(p.item)}|${p.window}`] = now.toISOString();
+          st.pushed = done;
+          db.writeState(user.id, st);
+        }
+      }
     }
     if (body.calFeed != null) {
       requireVerified(user);
@@ -534,7 +553,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
       }
     }
     db.save();
-    return { user: publicUser(user), feed: feedInfo(user), push: { devices: user.pushSubs?.length || 0, prefs: prefsOf(user) } };
+    return { user: publicUser(user), feed: feedInfo(user), push: pushInfoOf(user) };
   });
 
   // 插件读到 Brightspace 上的姓名后调用：一致才放行，并把这个 Brightspace 账号绑定到这个注册账号

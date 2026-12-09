@@ -209,3 +209,11 @@ body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 
 .mnews-zh { font-size: 13px; line-height: 1.5; color: var(--ink); background: var(--accent-soft); border-radius: 8px; padding: 6px 9px; overflow-wrap: anywhere; }
 .mnews-zh b { font-size: 11px; color: var(--accent-text); margin-right: 6px; }
+
+/* 提前多久提醒 */
+.mleads { display: flex; flex-direction: column; gap: 7px; margin: -3px 0 2px; }
+.mleads.off { opacity: .5; pointer-events: none; }
+.mchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip { font: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 11px; border-radius: 99px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.mchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mmeta.warn { color: var(--danger, #c0392b); }

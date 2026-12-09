@@ -61,13 +61,13 @@ export const prefsOf = (u) => Object.fromEntries(PUSH_KINDS.map((k) => [k, u?.pu
 
 const T = {
   zh: {
-    news1: (c, t) => [`${c} 发了公告`, t], newsN: (n) => [`${n} 条新公告`, ''],
+    news: (cs, n) => ['新通知', `${cs} 收到了${n === 1 ? '一' : ` ${n} `}条通知`],
     grade1: (c, t, s) => [`出分了：${t}`, [c, s].filter(Boolean).join(' · ')], gradeN: (n) => [`${n} 项新成绩`, ''],
     item1: (c, t, d) => [`新作业：${t}`, [c, d && `截止 ${d}`].filter(Boolean).join(' · ')], itemN: (n) => [`${n} 项新作业`, ''],
     moved1: (c, t, d) => [`截止时间改了：${t}`, [c, d && `现在是 ${d}`].filter(Boolean).join(' · ')], movedN: (n) => [`${n} 项截止时间有改动`, '']
   },
   en: {
-    news1: (c, t) => [`New announcement in ${c}`, t], newsN: (n) => [`${n} new announcements`, ''],
+    news: (cs, n) => ['New announcement', n === 1 ? `${cs} has a new announcement` : `${n} new announcements in ${cs}`],
     grade1: (c, t, s) => [`Graded: ${t}`, [c, s].filter(Boolean).join(' · ')], gradeN: (n) => [`${n} new grades`, ''],
     item1: (c, t, d) => [`New assignment: ${t}`, [c, d && `due ${d}`].filter(Boolean).join(' · ')], itemN: (n) => [`${n} new assignments`, ''],
     moved1: (c, t, d) => [`Deadline changed: ${t}`, [c, d && `now ${d}`].filter(Boolean).join(' · ')], movedN: (n) => [`${n} deadlines changed`, '']
@@ -89,13 +89,18 @@ export function diffSnapshots(prev, next, { lang = 'zh', hidden = [], now = Date
   const add = (kind, page, list, one, many) => {
     if (!list.length) return;
     const [title, body] = list.length === 1 ? one(list[0]) : many(list.length);
-    out.push({ kind, page, title, body: list.length === 1 ? body : list.slice(0, 3).map((x) => x.title || x.name).join('、') });
+    out.push({ kind, page, title, body: list.length === 1 ? body : list.slice(0, 3).map((x) => x.title || x.name).join('、'), ...(list.length === 1 && list[0].due ? { due: list[0].due } : {}) });
   };
   // 公告：以前没见过、而且是最近 3 天发的（老公告因为同步范围变了才冒出来的不算）
   if (Array.isArray(prev.news)) {
     const seen = new Set(prev.news.map((n) => n.id));
     const fresh = (next.news || []).filter((n) => !seen.has(n.id) && ok(n.courseId) && now - Date.parse(n.date) < 3 * 86400e3 && Date.parse(n.date) <= now + 3600e3);
-    add('news', 'news', fresh, (n) => t.news1(name[n.courseId], n.title), t.newsN);
+    if (fresh.length) {
+      // 只说哪门课来了通知，不带内容（锁屏上别人也看得到）；点开进"通知"页看
+      const cs = [...new Set(fresh.map((n) => name[n.courseId]))];
+      const [title, body] = t.news(cs.slice(0, 3).join(lang === 'en' ? ', ' : '、') + (cs.length > 3 ? (lang === 'en' ? ' and more' : ' 等') : ''), fresh.length);
+      out.push({ kind: 'news', page: 'news', title, body });
+    }
   }
   // 成绩：以前没有这一项，或者以前没分、现在有分
   if (prev.grades) {
@@ -139,28 +144,100 @@ export function feedNotes({ added = [], moved = [] }, { lang = 'zh', courses = [
   const add = (list, one, many) => {
     if (!list.length) return;
     const [title, body] = list.length === 1 ? one(list[0]) : many(list.length);
-    out.push({ kind: 'item', page: 'todo', title, body: list.length === 1 ? body : list.slice(0, 3).map((x) => x.title).join('、') });
+    out.push({ kind: 'item', page: 'todo', title, body: list.length === 1 ? body : list.slice(0, 3).map((x) => x.title).join('、'), ...(list.length === 1 && list[0].due ? { due: list[0].due } : {}) });
   };
   add(added, (i) => t.item1(name[i.courseId], i.title, fmtDue(i.due)), t.itemN);
   add(moved, (i) => t.moved1(name[i.courseId], i.title, fmtDue(i.due)), t.movedN);
   return out;
 }
 
-/** 截止提醒的通知文字 */
-export function deadlineNote(picks, { lang = 'zh', fmtDue = (x) => x } = {}) {
+// ---------------- 截止倒计时 ----------------
+/** 可以选的"提前多久提醒"（小时） */
+export const LEAD_CHOICES = [1, 3, 6, 12, 24, 48, 72];
+export const LEAD_DEFAULT = [3, 24];
+export function cleanLeads(v) {
+  if (!Array.isArray(v)) return null;
+  return LEAD_CHOICES.filter((h) => v.map(Number).includes(h));
+}
+export const leadsOf = (u) => (Array.isArray(u?.pushLeads) ? cleanLeads(u.pushLeads) : LEAD_DEFAULT);
+
+const HOUR = 3600e3;
+/**
+ * 挑出现在该发倒计时通知的事项。leads: 提前几小时提醒（可以好几个）。
+ * 每一项落进哪个最紧的档就发哪个档，每档只发一次；sent: { [itemKey|24h]: ISO }
+ * 返回 [{ item, courseName, lead, left, window }]
+ */
+export function pickCountdowns({ snapshot, overrides = {}, hiddenCourseIds = [], sent = {}, leads = LEAD_DEFAULT, now = new Date(), isDone, itemKey = (it) => String(it.id) }) {
+  if (!snapshot || !Array.isArray(snapshot.items) || !leads.length) return [];
+  const hidden = new Set((hiddenCourseIds || []).map(String));
+  const courses = new Map((snapshot.courses || []).map((c) => [String(c.id), c]));
+  const sorted = [...leads].sort((a, b) => a - b);
+  const t = now.getTime();
+  const out = [];
+  for (const it of snapshot.items) {
+    if (!it || !it.due) continue;
+    const course = courses.get(String(it.courseId));
+    if (!course || course.hidden || hidden.has(String(it.courseId))) continue;
+    const left = Date.parse(it.due) - t;
+    if (!Number.isFinite(left) || left <= 0) continue;
+    if (isDone && isDone(it, overrides)) continue;
+    const lead = sorted.find((h) => left <= h * HOUR);
+    if (!lead) continue;
+    const key = itemKey(it);
+    if (sent[`${key}|${lead}h`]) continue;
+    // 刚发过更早那一档（半小时内），这一档就不追着再发了
+    if (sorted.some((h) => h > lead && sent[`${key}|${h}h`] && t - Date.parse(sent[`${key}|${h}h`]) < HOUR / 2)) continue;
+    out.push({ item: it, courseName: course.name || '', lead, left, window: `${lead}h` });
+  }
+  return out.sort((a, b) => Date.parse(a.item.due) - Date.parse(b.item.due));
+}
+
+/** "还有 3 小时"：到点发的就写整数档；发晚了（比如刚冒出来的作业）写实际还剩多久 */
+export function leftLabel(lead, left, lang = 'zh') {
+  const en = lang === 'en';
+  if (left > (lead - 0.75) * HOUR) return en ? `${lead} hour${lead === 1 ? '' : 's'} left` : `还有 ${lead} 小时`;
+  if (left < HOUR) { const m = Math.max(1, Math.round(left / 60e3)); return en ? `${m} min left` : `还有 ${m} 分钟`; }
+  const h = Math.ceil(left / HOUR);
+  return en ? `Under ${h} hours left` : `还有不到 ${h} 小时`;
+}
+
+/** 截止提醒的通知文字：标题是倒计时，下面是哪一项、哪门课、几点（{due} 在取的时候按那台设备的时间写） */
+export function deadlineNote(picks, { lang = 'zh' } = {}) {
   const en = lang === 'en';
   if (picks.length === 1) {
     const p = picks[0];
-    const soon = p.window === '3h';
-    return {
-      kind: 'deadline', page: 'todo',
-      title: en ? `${soon ? 'Due in under 3 hours' : 'Due within 24 hours'}: ${p.item.title}` : `${soon ? '不到 3 小时截止' : '24 小时内截止'}：${p.item.title}`,
-      body: [p.courseName, fmtDue(p.item.due)].filter(Boolean).join(' · ')
-    };
+    const label = leftLabel(p.lead, p.left, lang);
+    return { kind: 'deadline', page: 'todo', title: en ? `⏰ ${label}` : `⏰ ${label}截止`, body: [p.item.title, p.courseName, '{due}'].filter(Boolean).join(' · '), due: p.item.due };
   }
   return {
     kind: 'deadline', page: 'todo',
-    title: en ? `${picks.length} items due soon` : `${picks.length} 项快截止了`,
-    body: picks.slice(0, 3).map((p) => p.item.title).join(en ? ', ' : '、')
+    title: en ? `⏰ ${picks.length} items due soon` : `⏰ ${picks.length} 项快截止了`,
+    body: picks.slice(0, 4).map((p) => (en ? `${p.item.title} (${leftLabel(p.lead, p.left, lang)})` : `${p.item.title}（${leftLabel(p.lead, p.left, lang)}）`)).join(en ? ', ' : '、')
   };
+}
+
+// ---------------- 按设备自己的时间写"几点截止" ----------------
+export function cleanTz(tz) {
+  const v = String(tz || '').slice(0, 64);
+  if (!v) return '';
+  try { new Intl.DateTimeFormat('en-US', { timeZone: v }); return v; } catch { return ''; }
+}
+/** 今天 23:59 / 明天 09:00 / 12/11 周五 23:59（用 tz 那个时区的钟） */
+export function whenFor(iso, { now = Date.now(), lang = 'zh', tz = 'America/New_York' } = {}) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const en = lang === 'en';
+  const zone = cleanTz(tz) || 'America/New_York';
+  const day = (x) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(x);
+  const time = new Intl.DateTimeFormat(en ? 'en-US' : 'zh-CN', { timeZone: zone, hour: en ? 'numeric' : '2-digit', minute: '2-digit', hour12: en }).format(d);
+  const diff = Math.round((Date.parse(`${day(d)}T00:00:00Z`) - Date.parse(`${day(new Date(now))}T00:00:00Z`)) / 86400e3);
+  if (diff === 0) return en ? `today ${time}` : `今天 ${time}`;
+  if (diff === 1) return en ? `tomorrow ${time}` : `明天 ${time}`;
+  const f = (o) => new Intl.DateTimeFormat(en ? 'en-US' : 'zh-CN', { timeZone: zone, ...o }).format(d);
+  return en ? `${f({ weekday: 'short' })}, ${f({ month: 'short', day: 'numeric' })}, ${time}` : `${f({ month: 'numeric', day: 'numeric' })} ${f({ weekday: 'short' })} ${time}`;
+}
+/** 取通知的时候把 {due} 换成这台设备的时间 */
+export function fillDue(text, due, opts) {
+  const s = String(text || '');
+  return s.includes('{due}') ? s.replace(/\{due\}/g, due ? whenFor(due, opts) : '').replace(/ · $/, '') : s;
 }

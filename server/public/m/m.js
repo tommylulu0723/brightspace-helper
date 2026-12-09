@@ -430,7 +430,9 @@ function renderFeed() {
 }
 
 // ---------------- 消息提醒（手机通知） ----------------
-let pushInfo = { devices: 0, prefs: { deadline: true, news: true, grade: true, item: true } };
+let pushInfo = { devices: 0, prefs: { deadline: true, news: true, grade: true, item: true }, leads: [3, 24] };
+const LEADS = [1, 3, 6, 12, 24, 48, 72];
+const myTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 let pushHere = null; // 这台设备开没开：null = 还在查
 let pushBusy = false;
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -444,7 +446,7 @@ async function checkPush() {
     const sub = reg ? await reg.pushManager.getSubscription() : null;
     pushHere = !!sub && Notification.permission === 'granted';
     // 浏览器偶尔会换推送地址：每次打开都报一次，服务器那边保持最新
-    if (pushHere && token) api('POST', '/api/push/subscribe', { endpoint: sub.endpoint }).then((r) => { pushInfo = { devices: r.devices, prefs: r.prefs }; }).catch(() => {});
+    if (pushHere && token) api('POST', '/api/push/subscribe', { endpoint: sub.endpoint, tz: myTz() }).then((r) => { pushInfo = { devices: r.devices, prefs: r.prefs, leads: r.leads || pushInfo.leads }; if (state?.me) renderPush(); }).catch(() => {});
   } catch { pushHere = false; }
   if (state?.me) renderPush();
 }
@@ -458,8 +460,8 @@ async function turnPush(on) {
       await navigator.serviceWorker.ready;
       const { key } = await api('GET', '/api/push/key');
       const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-      const r = await api('POST', '/api/push/subscribe', { endpoint: sub.endpoint });
-      pushInfo = { devices: r.devices, prefs: r.prefs };
+      const r = await api('POST', '/api/push/subscribe', { endpoint: sub.endpoint, tz: myTz() });
+      pushInfo = { devices: r.devices, prefs: r.prefs, leads: r.leads || pushInfo.leads };
       pushHere = true;
       toast('通知已打开');
     } else {
@@ -492,15 +494,28 @@ function renderPush() {
     renderPush();
   };
   const on = pushHere === true;
+  const leads = pushInfo.leads || [3, 24];
+  const setLeads = async (next) => {
+    pushInfo = { ...pushInfo, leads: next };
+    renderPush();
+    try { const out = await api('PATCH', '/api/me', { push: { leads: next } }); if (out.push) pushInfo = out.push; } catch (e) { toast(e.message); }
+    renderPush();
+  };
+  const leadRow = h('div', { class: `mleads${!on || p.deadline === false ? ' off' : ''}` },
+    h('span', { class: 'mmeta' }, '提前多久提醒（可以多选）'),
+    h('div', { class: 'mchips' }, ...LEADS.map((n) => h('button', { type: 'button', class: 'mchip', 'aria-pressed': String(leads.includes(n)), 'data-no-tr': '', onClick: () => setLeads(leads.includes(n) ? leads.filter((x) => x !== n) : [...leads, n].sort((a, b) => a - b)) },
+      n <= 24 ? L(`${n} 小时`, `${n} h`) : L(`${n / 24} 天`, `${n / 24} d`)))),
+    leads.length ? null : h('span', { class: 'mmeta wrap warn' }, '一个都没选，不会收到截止提醒'));
   put(box,
     sw(on, '消息提醒', on ? '这台手机会收到通知' : '打开后，下面勾选的事情会直接通知到这台手机', (v) => turnPush(v), pushBusy || pushHere === null),
     h('div', { class: 'mswitches' },
-      sw(p.deadline !== false, '快截止了', '截止前 24 小时和 3 小时各提醒一次', (v) => setPref('deadline', v), !on),
-      sw(p.news !== false, '老师发了公告', null, (v) => setPref('news', v), !on),
+      sw(p.deadline !== false, '快截止了', '没交的作业 / 测验，按下面选的倒计时提醒', (v) => setPref('deadline', v), !on),
+      leadRow,
+      sw(p.news !== false, '老师发了公告', '只提示哪门课来了通知，内容点开再看', (v) => setPref('news', v), !on),
       sw(p.grade !== false, '出分了', null, (v) => setPref('grade', v), !on),
       sw(p.item !== false, '新作业 / 截止时间改了', null, (v) => setPref('item', v), !on)),
     on ? h('button', { type: 'button', class: 'btn small', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await api('POST', '/api/push/test'); toast('发了一条测试通知，几秒内应该能收到'); } catch (x) { toast(x.message); } b.disabled = false; } }, '发一条测试通知') : null,
-    h('span', { class: 'mmeta wrap' }, '公告、出分要等电脑上的插件同步到才知道；截止提醒和日历订阅里的新作业，电脑关着也会通知。'));
+    h('span', { class: 'mmeta wrap' }, '通知里的时间按这台手机自己的时间写。公告、出分要等电脑上的插件同步到才知道；截止提醒和日历订阅里的新作业，电脑关着也会通知。'));
 }
 
 function renderRemind() {
