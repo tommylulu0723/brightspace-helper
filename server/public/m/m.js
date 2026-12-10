@@ -729,15 +729,26 @@ const ptr = $('ptr');
 $('refreshBtn').append(icon('sync', 20));
 ptr.append(icon('sync', 20));
 let refreshing = false;
+// 圆圈只上下动（位置用 CSS 变量给），转的是里面的箭头：以前整个圆圈带着阴影一起转，看起来像往旁边跑
+function ptrSet(pull) {
+  if (pull == null) { for (const k of ['--y', '--s', '--r']) ptr.style.removeProperty(k); return; }
+  const k = Math.min(1, pull / 64);
+  ptr.style.setProperty('--y', `${Math.round(pull) - 46}px`);
+  ptr.style.setProperty('--s', (0.55 + 0.45 * k).toFixed(3));
+  ptr.style.setProperty('--r', `${Math.round(pull * 3.2)}deg`);
+}
 async function manualRefresh() {
   if (refreshing || !token) return;
   refreshing = true;
   $('refreshBtn').classList.add('spin');
+  ptr.classList.remove('ready');
   ptr.classList.add('on', 'spin');
-  ptr.style.transform = '';
+  ptrSet(null);
   await Promise.all([refresh(), new Promise((r) => setTimeout(r, 700))]); // 至少转一小会儿，不然一闪就没了像没反应
   $('refreshBtn').classList.remove('spin');
-  ptr.classList.remove('on', 'spin');
+  ptr.classList.add('bye'); // 转完缩小淡出
+  await new Promise((r) => setTimeout(r, 240));
+  ptr.classList.remove('on', 'spin', 'bye');
   refreshing = false;
   toast(L('已是最新', 'Up to date'));
 }
@@ -754,20 +765,19 @@ $('refreshBtn').addEventListener('click', manualRefresh);
   window.addEventListener('touchmove', (e) => {
     if (y0 == null) return;
     const dy = e.touches[0].clientY - y0;
-    if (dy <= 0 || !atTop() && pull === 0) { pull = 0; ptr.classList.remove('on', 'ready'); ptr.style.transform = ''; return; }
+    if (dy <= 0 || !atTop() && pull === 0) { pull = 0; ptr.classList.remove('on', 'ready', 'drag'); ptrSet(null); return; }
     pull = Math.min(96, dy * 0.5); // 越拉越"重"
-    ptr.classList.add('on');
+    ptr.classList.add('on', 'drag');
     ptr.classList.toggle('ready', pull >= NEED);
-    ptr.style.transform = `translate(-50%, ${pull - 56}px) rotate(${Math.round(pull * 4)}deg)`;
+    ptrSet(pull);
   }, { passive: true });
   const end = () => {
     if (y0 == null) return;
     y0 = null;
     const go = pull >= NEED;
     pull = 0;
-    ptr.classList.remove('ready');
-    ptr.style.transform = '';
-    if (go) manualRefresh(); else ptr.classList.remove('on');
+    ptr.classList.remove('drag');
+    if (go) manualRefresh(); else { ptr.classList.remove('on', 'ready'); ptrSet(null); }
   };
   window.addEventListener('touchend', end, { passive: true });
   window.addEventListener('touchcancel', end, { passive: true });
