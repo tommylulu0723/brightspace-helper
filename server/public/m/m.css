@@ -404,3 +404,13 @@ html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
 
 /* 系统手势退回时：直接归位，不放我们自己的滑动动画 */
 .snap #app, .snap .mdetail, .snap .mtabs, .snap .mfade { transition: none !important; }
+
+/* 下拉时整页内容跟着往下让，刷新的圆圈待在让出来的空里（不再压在顶上那行字上） */
+html, body { overscroll-behavior-y: none; }
+#app { transform: translateY(var(--pull, 0px)); }
+.pulling #app { transition: none; }
+.ptr-room #app { transform: translateY(56px); }
+.ptr.spin { --y: 8px; }
+
+/* 底栏放在 #app 外面：#app 会整体移动（下拉、进详情），固定定位的东西不能跟着它跑 */
+#app[hidden] ~ .mtabs, #app[hidden] ~ .mfade { display: none; }
