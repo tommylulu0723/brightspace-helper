@@ -924,3 +924,109 @@ body.locked .theme-btn { margin-left: auto; }
 .partial-bar { display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 12px; border-radius: var(--radius); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); font-size: 13.5px; }
 .partial-bar .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .partial-bar .muted { font-size: 12.5px; }
+
+/* =====================================================================
+   1.18 新界面（和手机版同一套风格）：大标题、大圆角实心卡片、胶囊按钮；
+   宽屏上左边是一块悬浮的玻璃侧栏（视图 + 搜索 + 课程），右上角只留操作按钮。
+   玻璃只用在浮着的那一层（侧栏、右上角按钮）。下面的规则盖掉上面同名的旧样式。
+   ===================================================================== */
+:root { --glass: color-mix(in srgb, var(--surface) 74%, transparent); --glass-edge: rgba(255, 255, 255, .85); --glass-shadow: 0 8px 28px rgba(20, 10, 40, .12); --hair: color-mix(in srgb, var(--ink) 9%, transparent); }
+html[data-theme="dark"], html[data-theme="midnight"] { --glass-edge: rgba(255, 255, 255, .1); --glass-shadow: 0 8px 28px rgba(0, 0, 0, .5); }
+
+/* 通用：卡片没有描边、圆角更大；按钮和分段控件是胶囊 */
+.card-list, .stat, .module, .settings, .set-card, .cm-group, .plan-list, .reminder-box, .week, .weight-panel, .gpa-panel, .hstat, .hist-habit, .exam-card, .cal, .zh-bar, .feed-prompt, .export-bar { border-color: transparent; box-shadow: none; border-radius: 22px; }
+.btn { border-radius: 999px; padding-left: 16px; padding-right: 16px; }
+.btn.small { border-radius: 999px; }
+.btn.icon { padding: 0; }
+.seg { border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.seg button { border-radius: 999px; }
+.lang-mini { border-radius: 999px; } .lang-mini button { border-radius: 999px; }
+.page-head h1 { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: -.4px; }
+.subtitle { font-size: 15px; margin-top: 2px; color: var(--ink-2); }
+.group-head { margin: 0 0 10px 6px; gap: 10px; }
+.group-head h2 { font-size: 20px; font-weight: 700; color: var(--ink); letter-spacing: -.2px; }
+.group-head .n { font-size: 13px; }
+.row { padding: 14px 18px 14px 16px; }
+.row + .row { border-top-color: var(--hair); }
+.stat { padding: 16px 18px; }
+.banner { border-radius: 16px; }
+
+/* 最近要交的那张大卡：实心主题色 */
+.hero { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 24px; padding: 22px 24px; box-shadow: none; }
+.hero::before { display: none; }
+.hero .hero-kicker { color: inherit; opacity: .82; letter-spacing: 0; font-size: 13px; font-weight: 600; }
+.hero .hero-title, .hero .hero-title .title { color: inherit; font-size: 26px; }
+.hero .meta { color: inherit; opacity: .9; font-size: 14px; }
+.hero .meta .course-tag, .hero .meta .chip, .hero .meta span, .hero .meta b { color: inherit !important; background: none !important; padding-left: 0; padding-right: 0; }
+.hero .meta .course-tag::before { background: currentColor; }
+.hero .hero-clock, .hero.warn .hero-clock, .hero.danger .hero-clock { background: none; padding: 0; align-items: flex-end; text-align: right; }
+.hero .hero-clock b, .hero .hero-clock-unit, .hero .hero-clock-label, .hero.warn .hero-clock b, .hero.warn .hero-clock-unit, .hero.danger .hero-clock b, .hero.danger .hero-clock-unit { color: inherit; }
+.hero .hero-clock b { font-size: 52px; letter-spacing: -1px; }
+.hero .hero-clock-label, .hero .hero-clock-unit { opacity: .85; }
+.hero .btn { border: 0; background: color-mix(in srgb, currentColor 16%, transparent); color: inherit; box-shadow: none; font-weight: 600; }
+.hero .btn:hover { background: color-mix(in srgb, currentColor 24%, transparent); }
+.hero .btn.primary { background: var(--accent-ink); color: var(--accent); font-weight: 700; }
+.hero.danger { background: #b3261e; color: #fff; }
+.hero.danger .btn.primary { background: #fff; color: #b3261e; }
+.exam-card { border-radius: 24px; padding: 18px; }
+
+/* 右上角的操作按钮：玻璃胶囊 */
+.topbar { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
+.topbar .icon-btn, .topbar .theme-btn, #syncBtn, .account-btn, .topbar .lang-mini { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow); border-radius: 999px; }
+.topbar .icon-btn, .topbar .theme-btn { width: 40px; height: 40px; }
+#syncBtn { min-height: 40px; }
+.account-btn, .account-btn:has(.avatar) { border-radius: 999px; min-height: 40px; }
+.account-btn .avatar { border-radius: 50%; }
+
+@media (max-width: 1099px) {
+  /* 窄一点的窗口：视图切换和搜索还在顶上，顶栏垫一层底色免得和内容叠在一起看不清 */
+  body:not(.locked) .topbar { background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .tabs { border-radius: 999px; } .tab { border-radius: 999px; }
+  .search { border-radius: 999px; }
+}
+
+@media (min-width: 1100px) {
+  /* ---- 左边：悬浮的玻璃侧栏。标志、搜索、视图切换在页面结构里还属于顶栏，这里把它们"摆"进侧栏的上半截 ---- */
+  body:not(.locked) .side { position: fixed; z-index: 9; left: 12px; top: 12px; bottom: 12px; width: 248px; max-width: none; box-sizing: border-box; padding: 318px 12px 12px; gap: 8px; border-radius: 24px; overflow: hidden; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow); }
+  body:not(.locked) .hello { display: none; }
+  body:not(.locked) .side-title { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; padding: 0 10px; }
+  body:not(.locked) .course-list { flex: 1; min-height: 0; overflow-y: auto; }
+  body:not(.locked) .course-btn { min-height: 38px; padding: 4px 8px; border-radius: 10px; font-size: 14px; }
+  body:not(.locked) .course-btn:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  body:not(.locked) .course-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text); box-shadow: none; }
+  body:not(.locked) .course-btn .avatar { width: 24px; height: 24px; border-radius: 7px; font-size: 10px; }
+  body:not(.locked) .course-btn .count { background: none; padding: 0; font-size: 13px; }
+  body:not(.locked) .brand { position: fixed; z-index: 12; left: 30px; top: 30px; }
+  body:not(.locked) .search { position: fixed; z-index: 12; left: 24px; top: 74px; width: 224px; max-width: none; min-width: 0; flex: none; margin: 0; box-sizing: border-box; height: 34px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  body:not(.locked) .tabs { position: fixed; z-index: 12; left: 24px; top: 122px; width: 224px; flex-direction: column; gap: 2px; padding: 0; margin: 0; background: none; border-radius: 0; overflow: visible; }
+  body:not(.locked) .tab { width: 100%; height: 36px; padding: 0 10px; gap: 10px; justify-content: flex-start; border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--ink); }
+  body:not(.locked) .tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  body:not(.locked) .tab[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text); font-weight: 600; box-shadow: none; }
+  body:not(.locked) .tab svg { width: 18px; height: 18px; }
+  body:not(.locked) .tab-badge { margin-left: auto; background: var(--danger); color: #fff; }
+  /* ---- 右边：内容区整体让开侧栏；右上角一排按钮浮在内容上 ---- */
+  body:not(.locked) .topbar { margin-left: 272px; pointer-events: none; }
+  body:not(.locked) .topbar-inner { max-width: none; padding: 12px 32px 0; justify-content: flex-end; flex-wrap: nowrap; gap: 8px; }
+  body:not(.locked) .topbar-inner > * { pointer-events: auto; }
+  body:not(.locked) .sync-text { display: inline; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  body:not(.locked) .wrap { margin-left: 272px; max-width: none; padding: 0 32px; }
+  body:not(.locked) .layout { display: block; padding: 6px 0 64px; }
+  body:not(.locked) .main { max-width: 1240px; }
+}
+@media (min-width: 1100px) and (max-height: 620px) {
+  /* 窗口很矮：视图那几行压扁一点，给课程列表留地方 */
+  body:not(.locked) .tab { height: 30px; }
+  body:not(.locked) .side { padding-top: 288px; }
+}
+.course-card, .plan { border-color: transparent; box-shadow: none; border-radius: 24px; }
+.plan { border-radius: 30px; }
+@media (min-width: 1100px) {
+  /* 成绩 / 设置这些页面没有搜索框：视图那几行往上补位 */
+  body:not(.locked):has(#searchBox[hidden]) .tabs { top: 78px; }
+  body:not(.locked):has(#searchBox[hidden]) .side { padding-top: 274px; }
+}
+@media (min-width: 1100px) {
+  /* 设置页：侧栏的底板还在（视图那几行要有地方放），只是不列课程 */
+  body:not(.locked) .side[hidden] { display: flex !important; }
+  body:not(.locked) .side[hidden] > * { display: none; }
+}

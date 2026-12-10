@@ -7,6 +7,20 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.18.0',
+    d: '2026-12-10',
+    items: [
+      '电脑版换了新界面，和手机版同一套风格：左边是悬浮的侧栏（视图、搜索、课程都在里面），右上角只留操作按钮',
+      '最近要交的那一项变成一张主题色大卡，倒计时更醒目',
+      '手机版：往下拉可以刷新；公告列表只显示中文概括，点进去看英文原文；新版本会自己更新，不用关掉重开'
+    ],
+    en: [
+      'New look on the computer, matching the phone version: a floating sidebar on the left (views, search and courses), with only action buttons at the top right',
+      'The next thing due is now a large accent-colored card with a bigger countdown',
+      'Phone: pull down to refresh; the announcement list shows the Chinese summary and opens the original on tap; new versions load by themselves'
+    ]
+  },
+  {
     v: '1.17.0',
     d: '2026-12-09',
     items: [
