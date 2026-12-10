@@ -212,6 +212,7 @@ try { navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.
 let doneOpen = false;      // "已完成"默认收起
 const gradeOpen = new Set(); // 成绩页里展开了哪几门课
 function setPage(p) {
+  if (detailOpen) history.back();
   page = p;
   try { localStorage.setItem('ch_page', p); } catch { /* ignore */ }
   window.scrollTo(0, 0);
@@ -353,9 +354,37 @@ function renderPlan(items, now, ov, colors, names) {
 }
 
 // ---------------- 通知（老师发的公告） ----------------
-const newsOpen = new Set();
 let newsSeen = 0;
 try { newsSeen = Number(localStorage.getItem('ch_news_seen')) || 0; } catch { /* ignore */ }
+// 公告详情：从右边滑进来的一页（和 iPhone 上点进下一级一样），里面是中文概括 + 英文原文
+let detailOpen = false;
+function openNews(n, courseName, color) {
+  const box = $('detail');
+  put(box,
+    h('div', { class: 'mbar' }, h('button', { type: 'button', class: 'gbtn glass back', 'aria-label': L('返回', 'Back'), onClick: () => history.back() }, icon('chev', 20, 2.4)),
+      h('span', { class: 'mpill', 'data-no-tr': '' }, L('通知', 'News'))),
+    h('div', { class: 'mdetail-body', 'data-no-tr': '' },
+      h('div', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${color}` }, h('i', { class: 'dot' }), h('span', {}, courseName)), h('span', { class: 'mtype' }, new Date(n.date).toLocaleString(getLang() === 'en' ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }))),
+      h('h2', { class: 'mdetail-title' }, n.title),
+      n.zh ? h('div', { class: 'mdetail-zh' }, h('b', {}, L('中文概括', 'Summary in Chinese')), h('p', {}, n.zh)) : null,
+      h('div', { class: 'mlabel' }, L('英文原文', 'Original')),
+      h('div', { class: 'gcard mdetail-text' }, n.text || L('这条公告没有正文。', 'This announcement has no body text.')),
+      (n.text || '').length >= 1190 ? h('p', { class: 'foot' }, L('原文比较长，这里只放了前面一部分，完整的在 Brightspace 里看。', 'This is the first part of a long announcement — the rest is on Brightspace.')) : null));
+  box.hidden = false;
+  box.scrollTop = 0;
+  void box.offsetWidth; // 先让它在屏幕外站好，再滑进来
+  document.documentElement.classList.add('detail-open');
+  if (!detailOpen) { detailOpen = true; try { history.pushState({ detail: 1 }, ''); } catch { /* ignore */ } }
+}
+function closeNews() {
+  if (!detailOpen) return;
+  detailOpen = false;
+  document.documentElement.classList.remove('detail-open');
+  setTimeout(() => { if (!detailOpen) $('detail').hidden = true; }, 380);
+}
+// 系统的返回手势 / 返回键也能退回列表
+window.addEventListener('popstate', closeNews);
+
 const newsSeen0 = newsSeen; // 这次打开之前看到哪了：这次打开期间，比它新的都算"未读"
 let newsTab = 'all';
 function renderNews(snap, names, colors, now) {
@@ -372,14 +401,14 @@ function renderNews(snap, names, colors, now) {
   const isFresh = (n) => Date.parse(n.date) > newsSeen0;
   const fresh = all.filter(isFresh);
   put($('psub'), fresh.length ? L(`${fresh.length} 条未读 · 共 ${all.length} 条`, `${fresh.length} unread · ${all.length} total`) : L(`共 ${all.length} 条 · 都看过了`, `${all.length} total · all read`));
-  const card = (n, showCourse = true) => {
-    const open = newsOpen.has(n.id);
-    return h('button', { type: 'button', class: `mnews${open ? ' open' : ''}${isFresh(n) ? ' fresh' : ''}`, 'aria-expanded': String(open), onClick: () => { if (open) newsOpen.delete(n.id); else newsOpen.add(n.id); render(); } },
-      h('span', { class: 'mmeta' }, showCourse ? h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])) : null, h('span', { class: 'mtype' }, formatAgo(n.date, now)), isFresh(n) ? h('i', { class: 'udot', role: 'img', 'aria-label': L('未读', 'Unread') }) : null),
-      h('span', { class: 'mnews-title', 'data-no-tr': '' }, n.title),
-      n.zh ? h('span', { class: 'mnews-zh', 'data-no-tr': '' }, n.zh) : null,
-      n.text ? h('span', { class: 'mnews-text', 'data-no-tr': '' }, n.text) : null);
-  };
+  // 列表里只放中文概括（没有概括的才放两行原文）；点进去是单独一页，里面有英文原文
+  const card = (n, showCourse = true) => h('button', { type: 'button', class: `mnews${isFresh(n) ? ' fresh' : ''}`, onClick: () => openNews(n, names[n.courseId], colors[n.courseId]) },
+    h('span', { class: 'mmeta' }, showCourse ? h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])) : null, h('span', { class: 'mtype' }, formatAgo(n.date, now)), isFresh(n) ? h('i', { class: 'udot', role: 'img', 'aria-label': L('未读', 'Unread') }) : null),
+    h('span', { class: 'mnews-main' },
+      h('span', { class: 'mbody' },
+        h('span', { class: 'mnews-title', 'data-no-tr': '' }, n.title),
+        n.zh ? h('span', { class: 'mnews-zh', 'data-no-tr': '' }, n.zh) : n.text ? h('span', { class: 'mnews-text', 'data-no-tr': '' }, n.text) : null),
+      chev(false)));
   const group = (label, list, opts = {}) => (list.length ? h('section', {},
     h('div', { class: 'ghead' }, opts.color ? h('i', { class: 'dot', style: `--cc:${opts.color}` }) : null, h('h2', { 'data-no-tr': '' }, label), h('span', { 'data-no-tr': '' }, L(`${list.length} 条`, String(list.length)))),
     h('div', { class: 'gcard' }, ...list.map((n) => card(n, !opts.color)))) : null);
@@ -395,7 +424,7 @@ function renderNews(snap, names, colors, now) {
   const seg = (id, label) => h('button', { type: 'button', 'aria-pressed': String(newsTab === id), onClick: () => { newsTab = id; render(); } }, label);
   put(box, h('div', { class: 'mseg', role: 'group', 'aria-label': L('筛选公告', 'Filter'), 'data-no-tr': '' }, seg('all', L('全部', 'All')), seg('unread', fresh.length ? L(`未读 ${fresh.length}`, `Unread ${fresh.length}`) : L('未读', 'Unread')), seg('course', L('按课程', 'By course'))),
     ...body,
-    h('p', { class: 'foot' }, '公告是电脑上的插件同步时读到的；点一条可以展开全文。'));
+    h('p', { class: 'foot', 'data-no-tr': '' }, L('点一条进去看英文原文。公告是电脑上的插件同步时读到的。', 'Tap one to read the original. Announcements arrive when the extension on your computer syncs.')));
   // 看过了：下次打开就不再标"新"
   const latest = Math.max(...all.map((n) => Date.parse(n.date) || 0));
   if (latest > newsSeen) { newsSeen = latest; try { localStorage.setItem('ch_news_seen', String(latest)); } catch { /* ignore */ } }
@@ -683,7 +712,7 @@ $('refreshBtn').addEventListener('click', manualRefresh);
   let pull = 0;
   const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
   window.addEventListener('touchstart', (e) => {
-    y0 = !refreshing && token && !$('app').hidden && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null;
+    y0 = !refreshing && !detailOpen && token && !$('app').hidden && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null;
     pull = 0;
   }, { passive: true });
   window.addEventListener('touchmove', (e) => {

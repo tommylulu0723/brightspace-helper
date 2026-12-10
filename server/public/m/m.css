@@ -373,3 +373,28 @@ html, body { overscroll-behavior-y: contain; }
 
 /* 不让两个手指放大缩小、双击放大（像 App 一样固定大小） */
 html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }
+
+/* 通知列表：只放概括，右边一个小箭头；点进去是从右边滑进来的详情页 */
+.mnews-main { display: flex; align-items: center; gap: 10px; }
+.mnews-main .mbody { gap: 6px; }
+.mnews-main .chev { margin-left: 0; color: var(--muted); }
+#app { transition: transform .36s cubic-bezier(.32, .72, 0, 1), opacity .36s; }
+.mdetail { position: fixed; inset: 0; z-index: 25; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); box-sizing: border-box; padding: calc(18px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; font-size: 15px; font-family: -apple-system, "SF Pro Text", "PingFang SC", system-ui, sans-serif; transform: translateX(100%); transition: transform .36s cubic-bezier(.32, .72, 0, 1); box-shadow: -12px 0 40px rgba(0, 0, 0, .12); }
+.mdetail > * { width: 100%; max-width: 528px; margin-left: auto; margin-right: auto; box-sizing: border-box; }
+.detail-open .mdetail { transform: none; }
+.detail-open #app { transform: translateX(-28%); opacity: .6; }
+.detail-open body { overflow: hidden; }
+.detail-open .mtabs, .detail-open .mfade { opacity: 0; pointer-events: none; }
+.mtabs, .mfade { transition: opacity .25s; }
+.mdetail .mbar { justify-content: flex-start; }
+.gbtn.back svg { transform: rotate(180deg); }
+.mdetail-body { display: flex; flex-direction: column; gap: 12px; }
+.mdetail-body .mmeta { padding: 0 4px; }
+.mdetail-body .mmeta .mtype { margin-left: auto; }
+.mdetail-title { margin: 0; padding: 0 4px; font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -.3px; overflow-wrap: anywhere; }
+.mdetail-zh { background: var(--accent-soft); border-radius: 22px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.mdetail-zh b { font-size: 13px; color: var(--accent-text); }
+.mdetail-zh p { margin: 0; font-size: 16px; line-height: 24px; overflow-wrap: anywhere; }
+.mdetail-text { background: var(--surface); padding: 16px; font-size: 15.5px; line-height: 24px; white-space: pre-line; overflow-wrap: anywhere; color: var(--ink); }
+.mdetail .mlabel { margin-bottom: -4px; }
+@media (prefers-reduced-motion: reduce) { #app, .mdetail { transition: none; } }
