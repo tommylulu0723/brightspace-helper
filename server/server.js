@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { createDb } from './lib/db.js';
 import {
   hashPassword, verifyPassword, newToken, tokenHash, newId, newInviteCode, tempPassword,
@@ -20,7 +21,7 @@ const __here = path.dirname(fileURLToPath(import.meta.url));
 const FORMAT_JS = [path.join(__here, 'shared/lib/format.js'), path.join(__here, '../extension/src/lib/format.js')].find((f) => fs.existsSync(f));
 const { isDone } = await import(FORMAT_JS);
 
-export const SERVER_VERSION = '1.5.0';
+export const SERVER_VERSION = '1.5.1';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_IDLE_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
@@ -49,6 +50,12 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
   const admins = new Set(adminEmails.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
   const authLimit = rateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
   const PUBLIC = path.join(__dirname, 'public');
+  // 手机网页这一版的"指纹"：每个接口的回应都带上；手机发现和自己打开时的不一样，就自己重新加载拿新版
+  const WEB_BUILD = (() => {
+    const hsh = createHash('sha1');
+    for (const f of ['m/index.html', 'm/m.js', 'm/m.css', 'm/sw.js', 'theme.js']) { try { hsh.update(fs.readFileSync(path.join(PUBLIC, f))); } catch { /* 没有就算了 */ } }
+    return hsh.digest('hex').slice(0, 12);
+  })();
   const SHARED_LIB = [path.join(__dirname, 'shared'), path.join(__dirname, '..', 'extension', 'src')];
 
   // ---------------- 工具 ----------------
@@ -77,6 +84,7 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.join(__dir
       'content-type': typeof body === 'string' || Buffer.isBuffer(body) ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
+      'x-web-build': WEB_BUILD,
       ...headers
     });
     res.end(data);

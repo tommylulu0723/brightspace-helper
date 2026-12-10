@@ -60,9 +60,28 @@ function toast(msg) {
   toast.t = setTimeout(() => { t.hidden = true; }, 3000);
 }
 
+// ---------------- 自动更新 ----------------
+// 服务器每个回应都带着网页这一版的"指纹"。和这次打开时看到的不一样 = 服务器上换了新版：
+// 自己重新加载一次拿新版，不用手动关掉再打开。正在看公告详情、正在打字时先不动，等回到列表 / 切回来再换。
+let myBuild = null;
+let newBuild = null;
+function noteBuild(b) {
+  if (!b) return;
+  if (myBuild == null) { myBuild = b; return; }
+  if (b !== myBuild) { newBuild = b; applyUpdate(); }
+}
+function applyUpdate() {
+  if (!newBuild) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+  if (detailOpen || typing) return;
+  try { if (sessionStorage.getItem('ch_build_reload') === newBuild) return; sessionStorage.setItem('ch_build_reload', newBuild); } catch { /* ignore */ } // 同一版最多自动刷新一次，不会转圈
+  location.reload();
+}
+
 async function api(method, path, body) {
   const res = await fetch(path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
+  noteBuild(res.headers.get('x-web-build'));
   if (res.status === 401 && !path.startsWith('/api/auth/')) { logout(data.error); throw new Error(data.error || '请重新登录'); }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -393,7 +412,7 @@ function closeNews(animate = true) {
     return;
   }
   root.classList.remove('detail-open');
-  setTimeout(() => { if (!detailOpen) $('detail').hidden = true; }, 380);
+  setTimeout(() => { if (!detailOpen) { $('detail').hidden = true; applyUpdate(); } }, 380);
 }
 function backFromNews() {
   if (!detailOpen) return;
@@ -693,7 +712,7 @@ async function start() {
 // 已经"添加到主屏幕"打开的，不再显示安装提示
 if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) $('installTip').hidden = true;
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden && token) start(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token) { applyUpdate(); start(); } });
 async function refresh() {
   try {
     const st = await api('GET', '/api/state');
