@@ -422,6 +422,7 @@ const D = [
   ['没交的作业 / 测验，按下面选的倒计时提醒', 'Unsubmitted assignments / quizzes, at the countdowns picked below'],
   ['只提示哪门课来了通知，内容点开再看', 'Only says which course — open the app to read it'],
   ['通知里的时间按这台手机自己的时间写。公告、出分要等电脑上的插件同步到才知道；截止提醒和日历订阅里的新作业，电脑关着也会通知。', 'Times in notifications use this phone’s own clock. Announcements and grades arrive after the extension on your computer syncs; deadline reminders and new work from the calendar feed arrive even when the computer is off.'],
+  ['主题', 'Theme'],
   ['显示全部日期', 'Show all days'], ['这天没有截止的事项', 'Nothing due this day'], ['{}/{}', '{0}/{1}'],
   [' · 只看 {} 月 {} 日', ' · only {0}/{1}'], ['只看 {} 月 {} 日', 'only {0}/{1}'],
   ['有新版本时会自动更新，不用重新安装。', 'New versions install automatically — no reinstalling.'],

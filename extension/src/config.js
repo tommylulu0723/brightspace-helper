@@ -7,6 +7,22 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.17.0',
+    d: '2026-12-09',
+    items: [
+      '手机版换了新界面：大标题、圆角分组卡片、悬浮的底栏，五个主题都适配了',
+      '手机通知页可以切「全部 / 未读 / 按课程」；成绩页多了「最近出分」',
+      '手机截止提醒可以自己选提前多久（1 小时到 3 天，可多选），时间按手机自己的时区显示',
+      '公告通知只提示哪门课来了通知，不在锁屏上显示内容'
+    ],
+    en: [
+      'New look for the phone version: large titles, rounded grouped cards and a floating tab bar, in all five themes',
+      'Phone announcements can be filtered by All / Unread / By course; Grades adds “Recently graded”',
+      'Pick how long before a deadline your phone reminds you (1 hour to 3 days); times follow the phone’s own time zone',
+      'Announcement notifications only say which course, without showing the content on the lock screen'
+    ]
+  },
+  {
     v: '1.16.0',
     d: '2026-12-08',
     items: [

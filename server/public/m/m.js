@@ -151,6 +151,34 @@ const CHECK_SVG = () => {
   return s;
 };
 
+// 线条小图标（和底部页签同一套画法）
+const ICONS = {
+  chev: 'M9 6l6 6-6 6', sync: 'M20 12a8 8 0 0 1-14 5.3|M4 12a8 8 0 0 1 14-5.3|M18 3v4h-4|M6 21v-4h4',
+  bell: 'M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z|M10 20a2 2 0 0 0 4 0', list: 'M9 6h11|M9 12h11|M9 18h11|M3.5 6l1 1 2-2|M3.5 12l1 1 2-2|M3.5 18l1 1 2-2',
+  chart: 'M5 20v-9|M12 20V4|M19 20v-6', mail: 'M4 6h16v12H4z|M4 7l8 6 8-6', cal: 'M5 5h14v15H5z|M5 10h14|M9 3v4|M15 3v4',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z|M12 2v2|M12 20v2|M2 12h2|M20 12h2|M5 5l1.5 1.5|M17.5 17.5 19 19|M5 19l1.5-1.5|M17.5 6.5 19 5',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M12 7v5l3 2'
+};
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(name, size = 20, width = 2) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v);
+  for (const d of ICONS[name].split('|')) { const p = document.createElementNS(SVG_NS, 'path'); p.setAttribute('d', d); s.append(p); }
+  return s;
+}
+const tile = (name, color) => h('span', { class: 'mtile', style: `--tc:${color}`, 'aria-hidden': 'true' }, icon(name, 17, 2.1));
+const chev = (open) => h('span', { class: `chev${open ? ' open' : ''}`, 'aria-hidden': 'true', 'data-no-tr': '' }, icon('chev', 15, 2.4));
+// 一圈进度（成绩页）
+function ring(pct, color) {
+  const s = document.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of Object.entries({ width: 46, height: 46, viewBox: '0 0 48 48', class: 'mring', 'aria-hidden': 'true' })) s.setAttribute(k, v);
+  const len = 2 * Math.PI * 19;
+  const c = (attrs) => { const e = document.createElementNS(SVG_NS, 'circle'); for (const [k, v] of Object.entries({ cx: 24, cy: 24, r: 19, fill: 'none', 'stroke-width': 5, ...attrs })) e.setAttribute(k, v); return e; };
+  s.append(c({ class: 'mring-bg' }));
+  if (pct != null) s.append(c({ stroke: color, 'stroke-linecap': 'round', 'stroke-dasharray': `${(len * Math.max(0, Math.min(100, pct))) / 100} ${len}`, transform: 'rotate(-90 24 24)' }));
+  return s;
+}
+
 async function toggle(it) {
   const flip = (base) => {
     const ov = { ...(base || {}) };
@@ -176,6 +204,7 @@ async function toggle(it) {
 // ---------------- 页面：待办 / 成绩 / 我的 ----------------
 const L = (zh, en) => (getLang() === 'en' ? en : zh);
 const PAGES = ['todo', 'news', 'grades', 'me'];
+const PAGE_LABEL = { todo: L('待办', 'To do'), news: L('通知', 'News'), grades: L('成绩', 'Grades'), me: L('我的', 'Me') };
 let page = 'todo';
 try { const p = new URLSearchParams(location.search).get('page') || localStorage.getItem('ch_page'); if (PAGES.includes(p)) page = p; } catch { /* ignore */ }
 // 点通知进来：service worker 告诉已经开着的页面该切到哪一页
@@ -189,9 +218,8 @@ function setPage(p) {
   render();
 }
 {
-  const label = { todo: L('待办', 'To do'), news: L('通知', 'News'), grades: L('成绩', 'Grades'), me: L('我的', 'Me') };
   for (const b of document.querySelectorAll('#mtabs button')) {
-    b.querySelector('span:not(.badge)').textContent = label[b.dataset.page];
+    b.querySelector('span:not(.badge)').textContent = PAGE_LABEL[b.dataset.page];
     b.addEventListener('click', () => setPage(b.dataset.page));
   }
 }
@@ -232,7 +260,9 @@ function render() {
   $('pageNews').hidden = page !== 'news';
   $('pageGrades').hidden = page !== 'grades';
   $('pageMe').hidden = page !== 'me';
-  $('hello').textContent = `${snap?.user?.name?.split(' ')[0] || state.me.name}，${now.getHours() < 12 ? '早上好' : now.getHours() < 18 ? '下午好' : '晚上好'}`;
+  $('ptitle').textContent = PAGE_LABEL[page];
+  if (page === 'me') put($('psub'), L('账号、提醒和外观', 'Account, reminders and appearance'));
+  else if (!snap) put($('psub'));
   // 电脑关着的时候，日历订阅还在更新：顶上把两个时间都写出来，知道哪部分是新的
   const feedAt = state.feed?.on && state.feed.okAt && (!snap?.lastSync || Date.parse(state.feed.okAt) > Date.parse(snap.lastSync) + 60000) ? state.feed.okAt : null;
   $('synced').textContent = snap?.lastSync ? (feedAt ? `插件 ${formatAgo(snap.lastSync, now)}同步 · 日历 ${formatAgo(feedAt, now)}更新` : `插件 ${formatAgo(snap.lastSync, now)}同步`) : '电脑上的插件还没同步过';
@@ -241,7 +271,6 @@ function render() {
   renderFeed();
   renderPush();
   if (!snap) {
-    put($('stats'), );
     put($('courses'), );
     $('plan').hidden = true;
     const empty = () => h('div', { class: 'empty' }, '还没有数据。在电脑的 Chrome 插件里登录同一个账号并同步一次，这里就能看到了。');
@@ -261,10 +290,8 @@ function render() {
 
   const items = (snap.items || []).filter((it) => names[it.courseId] && (course === 'all' || it.courseId === course));
   const s = stats(items, now, ov);
-  put($('stats'), 
-    h('div', { class: 'mstat' }, h('b', {}, s.open), h('span', {}, '未完成')),
-    h('div', { class: 'mstat warn' }, h('b', {}, s.soon), h('span', {}, '7 天内')),
-    h('div', { class: `mstat${s.overdue ? ' danger' : ''}` }, h('b', {}, s.overdue), h('span', {}, '确认逾期')));
+  put($('psub'), L(`${s.open} 项未完成 · 7 天内 ${s.soon} 项`, `${s.open} open · ${s.soon} due in 7 days`),
+    s.overdue ? h('span', { class: 'danger' }, L(` · 逾期 ${s.overdue} 项`, ` · ${s.overdue} overdue`)) : null);
   // 课程筛选：一排缩写色块，全部一眼看得到、不用横着滑；点中的那门展开成全名
   put($('courses'), 
     h('button', { type: 'button', class: 'call', 'aria-pressed': String(course === 'all'), onClick: () => { course = 'all'; render(); } }, '全部'),
@@ -297,7 +324,7 @@ function render() {
       h('div', { class: 'gcard' }, ...g.items.map(row)))) : [h('div', { class: 'empty' }, '没有待办')]),
     done.length ? h('section', {},
       h('button', { type: 'button', class: 'ghead gtoggle', 'aria-expanded': String(doneOpen), onClick: () => { doneOpen = !doneOpen; render(); } },
-        h('h2', {}, '已完成'), h('span', {}, `${done.length} 项`), h('span', { class: 'chev', 'aria-hidden': 'true', 'data-no-tr': '' }, doneOpen ? '▾' : '▸')),
+        h('h2', {}, '已完成'), h('span', {}, `${done.length} 项`), chev(doneOpen)),
       doneOpen ? h('div', { class: 'gcard' }, ...done.map(row)) : null) : null);
 }
 
@@ -313,22 +340,24 @@ function renderPlan(items, now, ov, colors, names) {
   if (!next) return;
   const ms = Date.parse(next.due) - now.getTime();
   const [n, unit] = bigSpan(ms);
-  const tone = ms < 0 ? 'danger' : ms < 24 * 3600e3 ? 'warn' : '';
-  const cc = colors[next.courseId];
-  put(box, h('div', { class: 'mhero', style: `--cc:${cc}` },
-    h('div', { class: 'mbody' },
-      h('span', { class: 'mkicker' }, inPlan ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : plan.length ? '最近要交的' : '不急 · 下一件要交的'),
-      next.url ? h('a', { class: 'mhero-title', href: next.url, target: '_blank', rel: 'noopener', 'data-no-tr': '' }, next.title) : h('span', { class: 'mhero-title', 'data-no-tr': '' }, next.title),
-      h('div', { class: 'mmeta' },
-        h('span', { class: 'mcourse', style: `--cc:${cc}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[next.courseId])),
-        h('span', {}, formatDue(next.due, now)))),
-    h('div', { class: `mclock ${tone}`, 'data-no-tr': '' }, h('span', {}, ms < 0 ? L('已逾期', 'Overdue') : L('还剩', 'Left')), h('b', {}, n), h('span', {}, unit))));
+  put(box, h('div', { class: `mhero${ms < 0 ? ' late' : ''}` },
+    h('div', { class: 'mhero-top' },
+      h('div', { class: 'mbody' },
+        h('span', { class: 'mkicker' }, inPlan ? (plan.length > 1 ? `现在最该做 · 今日计划共 ${plan.length} 件` : '现在最该做') : plan.length ? '最近要交的' : '不急 · 下一件要交的'),
+        h('span', { class: 'mhero-title', 'data-no-tr': '' }, next.title),
+        h('div', { class: 'mhero-meta' }, h('span', { 'data-no-tr': '' }, names[next.courseId]), h('span', {}, formatDue(next.due, now)))),
+      h('div', { class: 'mclock', 'data-no-tr': '' }, h('b', {}, n, h('small', {}, ` ${unit}`)), h('span', {}, ms < 0 ? L('已逾期', 'overdue') : L('后截止', 'left')))),
+    h('div', { class: 'mhero-btns', 'data-no-tr': '' },
+      h('button', { type: 'button', class: 'hbtn solid', onClick: () => toggle(next) }, L('标记完成', 'Mark done')),
+      next.url ? h('a', { class: 'hbtn', href: next.url, target: '_blank', rel: 'noopener' }, L('看详情', 'Details')) : null)));
 }
 
 // ---------------- 通知（老师发的公告） ----------------
 const newsOpen = new Set();
 let newsSeen = 0;
 try { newsSeen = Number(localStorage.getItem('ch_news_seen')) || 0; } catch { /* ignore */ }
+const newsSeen0 = newsSeen; // 这次打开之前看到哪了：这次打开期间，比它新的都算"未读"
+let newsTab = 'all';
 function renderNews(snap, names, colors, now) {
   const all = Array.isArray(snap.news) ? snap.news.filter((n) => names[n.courseId]).sort((a, b) => Date.parse(b.date) - Date.parse(a.date)) : null;
   const unread = (all || []).filter((n) => Date.parse(n.date) > newsSeen).length;
@@ -337,19 +366,35 @@ function renderNews(snap, names, colors, now) {
   if (tab) { tab.hidden = !unread || page === 'news'; tab.textContent = unread > 9 ? '9+' : String(unread); }
   if (page !== 'news') return;
   const box = $('pageNews');
+  put($('psub'));
   if (!all) { put(box, h('div', { class: 'empty' }, h('b', {}, '公告还没传过来'), h('br'), '电脑上的插件更新到 1.14.0 以后同步一次，这里就能看到各门课的公告。')); return; }
   if (!all.length) { put(box, h('div', { class: 'empty' }, '最近 45 天各门课都没有公告。')); return; }
-  const wasSeen = newsSeen;
-  const card = (n) => {
+  const isFresh = (n) => Date.parse(n.date) > newsSeen0;
+  const fresh = all.filter(isFresh);
+  put($('psub'), fresh.length ? L(`${fresh.length} 条未读 · 共 ${all.length} 条`, `${fresh.length} unread · ${all.length} total`) : L(`共 ${all.length} 条 · 都看过了`, `${all.length} total · all read`));
+  const card = (n, showCourse = true) => {
     const open = newsOpen.has(n.id);
-    const fresh = Date.parse(n.date) > wasSeen;
-    return h('button', { type: 'button', class: `gcard mnews${open ? ' open' : ''}${fresh ? ' fresh' : ''}`, 'aria-expanded': String(open), onClick: () => { if (open) newsOpen.delete(n.id); else newsOpen.add(n.id); render(); } },
-      h('span', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])), h('span', { class: 'mtype' }, formatAgo(n.date, now)), fresh ? h('span', { class: 'mtag ok' }, '新') : null),
+    return h('button', { type: 'button', class: `mnews${open ? ' open' : ''}${isFresh(n) ? ' fresh' : ''}`, 'aria-expanded': String(open), onClick: () => { if (open) newsOpen.delete(n.id); else newsOpen.add(n.id); render(); } },
+      h('span', { class: 'mmeta' }, showCourse ? h('span', { class: 'mcourse', style: `--cc:${colors[n.courseId]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, names[n.courseId])) : null, h('span', { class: 'mtype' }, formatAgo(n.date, now)), isFresh(n) ? h('i', { class: 'udot', role: 'img', 'aria-label': L('未读', 'Unread') }) : null),
       h('span', { class: 'mnews-title', 'data-no-tr': '' }, n.title),
-      n.zh ? h('span', { class: 'mnews-zh', 'data-no-tr': '' }, h('b', {}, L('中文概括', 'In Chinese')), n.zh) : null,
+      n.zh ? h('span', { class: 'mnews-zh', 'data-no-tr': '' }, n.zh) : null,
       n.text ? h('span', { class: 'mnews-text', 'data-no-tr': '' }, n.text) : null);
   };
-  put(box, h('div', { class: 'ghead' }, h('h2', {}, '课程公告'), h('span', {}, `${all.length} 条`)), ...all.slice(0, 60).map(card),
+  const group = (label, list, opts = {}) => (list.length ? h('section', {},
+    h('div', { class: 'ghead' }, opts.color ? h('i', { class: 'dot', style: `--cc:${opts.color}` }) : null, h('h2', { 'data-no-tr': '' }, label), h('span', { 'data-no-tr': '' }, L(`${list.length} 条`, String(list.length)))),
+    h('div', { class: 'gcard' }, ...list.map((n) => card(n, !opts.color)))) : null);
+  const list = all.slice(0, 60);
+  const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+  let body;
+  if (newsTab === 'unread') body = fresh.length ? [h('div', { class: 'gcard' }, ...fresh.map((n) => card(n)))] : [h('div', { class: 'empty', 'data-no-tr': '' }, L('没有未读的公告', 'Nothing unread'))];
+  else if (newsTab === 'course') body = Object.keys(names).map((id) => group(names[id], list.filter((n) => n.courseId === id), { color: colors[id] }));
+  else body = [
+    group(L('今天', 'Today'), list.filter((n) => Date.parse(n.date) >= day0.getTime())),
+    group(L('这 7 天', 'This week'), list.filter((n) => Date.parse(n.date) < day0.getTime() && Date.parse(n.date) >= day0.getTime() - 6 * 86400e3)),
+    group(L('更早', 'Earlier'), list.filter((n) => Date.parse(n.date) < day0.getTime() - 6 * 86400e3))];
+  const seg = (id, label) => h('button', { type: 'button', 'aria-pressed': String(newsTab === id), onClick: () => { newsTab = id; render(); } }, label);
+  put(box, h('div', { class: 'mseg', role: 'group', 'aria-label': L('筛选公告', 'Filter'), 'data-no-tr': '' }, seg('all', L('全部', 'All')), seg('unread', fresh.length ? L(`未读 ${fresh.length}`, `Unread ${fresh.length}`) : L('未读', 'Unread')), seg('course', L('按课程', 'By course'))),
+    ...body,
     h('p', { class: 'foot' }, '公告是电脑上的插件同步时读到的；点一条可以展开全文。'));
   // 看过了：下次打开就不再标"新"
   const latest = Math.max(...all.map((n) => Date.parse(n.date) || 0));
@@ -362,6 +407,7 @@ function renderGrades(snap, courses, colors) {
   const grades = snap.grades;
   const sum = snap.gradeSummary || {};
   if (!grades) {
+    put($('psub'));
     put(box, h('div', { class: 'empty' }, h('b', {}, '成绩还没传过来'), h('br'), '电脑上的插件更新到 1.12.2 以后同步一次，这里就能看到每门课的成绩。'));
     return;
   }
@@ -375,28 +421,39 @@ function renderGrades(snap, courses, colors) {
     const items = g?.items || [];
     const open = gradeOpen.has(c.id);
     const sub = !items.length && pct == null ? '还没有出分' : [SRC[x.src] || null, `${items.length} 项成绩`].filter(Boolean).join(' · ');
-    return h('div', { class: `gcard mgrade${open ? ' open' : ''}` },
+    return h('div', { class: `mgrade${open ? ' open' : ''}` },
       h('button', { type: 'button', class: 'mgrade-head', 'aria-expanded': String(open), disabled: !items.length, onClick: () => { if (open) gradeOpen.delete(c.id); else gradeOpen.add(c.id); render(); } },
-        h('span', { class: 'mavatar', style: `--cc:${colors[c.id]}`, 'data-no-tr': '' }, initials(c.name)),
+        ring(pct, colors[c.id]),
         h('span', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, c.name), h('span', { class: 'mmeta' }, sub)),
         h('span', { class: 'mscore', 'data-no-tr': '' }, h('b', {}, pct == null ? '—' : `${Math.round(pct * 10) / 10}%`), letter ? h('span', {}, letter) : null),
-        items.length ? h('span', { class: 'chev', 'aria-hidden': 'true', 'data-no-tr': '' }, open ? '▾' : '▸') : null),
+        items.length ? chev(open) : null),
       open ? h('div', { class: 'mgrade-items' }, ...items.map((it) => h('div', { class: 'mgi' },
         h('span', { class: 'mgi-name', 'data-no-tr': '' }, it.name),
         h('span', { class: 'mgi-score', 'data-no-tr': '' }, it.num != null && it.den ? `${fmtNum(it.num)} / ${fmtNum(it.den)}` : it.displayed || ''),
         h('b', { class: 'mgi-pct', 'data-no-tr': '' }, it.pct != null ? `${Math.round(it.pct)}%` : '')))) : null);
   });
-  put(box, ...(cards.length ? cards : [h('div', { class: 'empty' }, '还没有课程')]));
+  // 最近出分：近两周出的几项单独列出来，不用一门一门点开找
+  const now = Date.now();
+  const recent = list.flatMap((c) => (grades[c.id]?.items || []).filter((it) => it.date && now - Date.parse(it.date) < 14 * 86400e3 && now >= Date.parse(it.date) && (it.pct != null || it.displayed)).map((it) => ({ ...it, c })))
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 6);
+  put($('psub'), L(`${list.length} 门课 · 点一门看每一项`, `${list.length} courses · tap one for details`));
+  put(box, ...(cards.length ? [h('div', { class: 'gcard' }, ...cards)] : [h('div', { class: 'empty' }, '还没有课程')]),
+    recent.length ? h('section', {},
+      h('div', { class: 'ghead' }, h('h2', { 'data-no-tr': '' }, L('最近出分', 'Recently graded')), h('span', { 'data-no-tr': '' }, L('近两周', 'last 2 weeks'))),
+      h('div', { class: 'gcard' }, ...recent.map((it) => h('div', { class: 'mrow' },
+        h('div', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, it.name),
+          h('div', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${colors[it.c.id]}`, 'data-no-tr': '' }, h('i', { class: 'dot' }), h('span', {}, it.c.name)), h('span', { class: 'mtype' }, formatAgo(it.date, new Date(now))))),
+        h('b', { class: 'mrecent', 'data-no-tr': '' }, it.num != null && it.den ? `${fmtNum(it.num)} / ${fmtNum(it.den)}` : it.pct != null ? `${Math.round(it.pct)}%` : it.displayed))))) : null);
 }
 
 // ---------------- 我的 ----------------
 function renderMe() {
   put($('meBox'), 
-    h('span', { class: 'mavatar big', 'data-no-tr': '' }, initials(state.me.name)),
+    h('span', { class: 'mavatar big', 'data-no-tr': '' }, initials(state.me.name).slice(0, 1)),
     h('div', { class: 'mbody' }, h('span', { class: 'mtitle', 'data-no-tr': '' }, state.me.name), h('span', { class: 'mmeta', 'data-no-tr': '' }, state.me.email)));
   const cur = document.documentElement.dataset.theme;
   put($('themeBox'), 
-    h('div', { class: 'mset-row' }, h('b', {}, '外观'), h('span', { class: 'mmeta' }, '只在这台手机上生效')),
+    h('div', { class: 'mset-row' }, tile('sun', '#8e6bd6'), h('b', {}, '主题'), h('span', { class: 'mmeta' }, '只在这台手机上生效')),
     h('div', { class: 'mthemes' }, ...THEMES.map((t) => h('button', { type: 'button', 'aria-pressed': String(cur === t), onClick: () => { applyTheme(t); renderMe(); } },
       h('i', { style: `background:${THEME_SWATCH[t][0]}` }, h('em', { style: `background:${THEME_SWATCH[t][1]}` })), h('span', {}, THEME_NAME[t])))));
 }
@@ -414,7 +471,7 @@ function renderFeed() {
       if (calFeed) await refresh(); else render();
     } catch (e) { toast(`没开成：${e.message}`); if (btn) btn.disabled = false; }
   };
-  const head = h('div', { class: 'mset-row' }, h('b', {}, '电脑关着也更新'),
+  const head = h('div', { class: 'mset-row' }, tile('cal', '#1a73e8'), h('b', {}, '电脑关着也更新'),
     h('span', { class: `mtag${f?.on ? (f.ok === false ? ' danger' : ' ok') : ''}` }, !f?.on ? '没开启' : f.ok === false ? '读取出错' : '已开启'));
   if (f?.on) {
     put(box, head,
@@ -476,11 +533,12 @@ async function turnPush(on) {
 }
 function renderPush() {
   const box = $('pushBox');
-  const sw = (on, label, sub, onChange, disabled) => h('label', { class: `mswitch${disabled ? ' off' : ''}` },
+  const sw = (on, label, sub, onChange, disabled, ic) => h('label', { class: `mswitch${disabled ? ' off' : ''}` },
+    ic ? tile(ic[0], ic[1]) : null,
     h('span', { class: 'mbody' }, h('b', {}, label), sub ? h('span', { class: 'mmeta wrap' }, sub) : null),
     h('input', { type: 'checkbox', role: 'switch', checked: on ? '' : null, disabled: disabled ? '' : null, onChange: (e) => onChange(e.target.checked) }), h('i', { 'aria-hidden': 'true' }));
   if (!pushSupported()) {
-    put(box, h('div', { class: 'mset-row' }, h('b', {}, '消息提醒'), h('span', { class: 'mtag' }, '这里开不了')),
+    put(box, h('div', { class: 'mset-row' }, tile('bell', '#d93025'), h('b', {}, '消息提醒'), h('span', { class: 'mtag' }, '这里开不了')),
       h('span', { class: 'mmeta wrap' }, isIos() && !isStandalone()
         ? 'iPhone / iPad 要先把这个页面"添加到主屏幕"，再从主屏幕上的图标打开，才能开通知（需要 iOS 16.4 以上）。'
         : '这个浏览器不支持网页通知。换 Safari（添加到主屏幕后）或 Chrome 打开试试。'));
@@ -507,13 +565,13 @@ function renderPush() {
       n <= 24 ? L(`${n} 小时`, `${n} h`) : L(`${n / 24} 天`, `${n / 24} d`)))),
     leads.length ? null : h('span', { class: 'mmeta wrap warn' }, '一个都没选，不会收到截止提醒'));
   put(box,
-    sw(on, '消息提醒', on ? '这台手机会收到通知' : '打开后，下面勾选的事情会直接通知到这台手机', (v) => turnPush(v), pushBusy || pushHere === null),
+    sw(on, '消息提醒', on ? '这台手机会收到通知' : '打开后，下面勾选的事情会直接通知到这台手机', (v) => turnPush(v), pushBusy || pushHere === null, ['bell', '#d93025']),
     h('div', { class: 'mswitches' },
-      sw(p.deadline !== false, '快截止了', '没交的作业 / 测验，按下面选的倒计时提醒', (v) => setPref('deadline', v), !on),
+      sw(p.deadline !== false, '快截止了', '没交的作业 / 测验，按下面选的倒计时提醒', (v) => setPref('deadline', v), !on, ['clock', '#c2570c']),
       leadRow,
-      sw(p.news !== false, '老师发了公告', '只提示哪门课来了通知，内容点开再看', (v) => setPref('news', v), !on),
-      sw(p.grade !== false, '出分了', null, (v) => setPref('grade', v), !on),
-      sw(p.item !== false, '新作业 / 截止时间改了', null, (v) => setPref('item', v), !on)),
+      sw(p.news !== false, '老师发了公告', '只提示哪门课来了通知，内容点开再看', (v) => setPref('news', v), !on, ['bell', '#7c3aed']),
+      sw(p.grade !== false, '出分了', null, (v) => setPref('grade', v), !on, ['chart', '#0a7d5a']),
+      sw(p.item !== false, '新作业 / 截止时间改了', null, (v) => setPref('item', v), !on, ['list', '#1a73e8'])),
     on ? h('button', { type: 'button', class: 'btn small', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await api('POST', '/api/push/test'); toast('发了一条测试通知，几秒内应该能收到'); } catch (x) { toast(x.message); } b.disabled = false; } }, '发一条测试通知') : null,
     h('span', { class: 'mmeta wrap' }, '通知里的时间按这台手机自己的时间写。公告、出分要等电脑上的插件同步到才知道；截止提醒和日历订阅里的新作业，电脑关着也会通知。'));
 }
@@ -531,14 +589,14 @@ function renderRemind() {
   };
   const chip = (key, label) => h('button', { type: 'button', 'aria-pressed': String(r[key] !== false), onClick: () => set({ [key]: r[key] === false }) }, label);
   put($('remind'), 
-    h('div', {}, h('b', {}, '邮件提醒'), h('span', {}, ` · 发到 ${state.me.email}`)),
+    h('div', { class: 'mset-row' }, tile('mail', '#0b84a5'), h('b', {}, '邮件提醒'), h('span', { class: 'mmeta', 'data-no-tr': '' }, state.me.email)),
     h('div', { class: 'mcourses' }, chip('h24', '截止前 24 小时'), chip('h3', '截止前 3 小时')));
 }
 
 function showLocked(msg) {
   $('auth').hidden = true;
   $('app').hidden = false;
-  for (const id of ['stats', 'courses', 'list', 'remind', 'pageGrades']) $(id).replaceChildren();
+  for (const id of ['courses', 'list', 'remind', 'pageGrades', 'psub']) $(id).replaceChildren();
   $('remind').hidden = true;
   $('plan').hidden = true;
   // 还不能用的时候只留"我的"（里面有退出登录）
@@ -548,7 +606,7 @@ function showLocked(msg) {
   $('pageMe').hidden = false;
   $('mtabs').hidden = true;
   if (state?.me) renderMe();
-  $('hello').textContent = state?.me?.name || '课程助手';
+  $('ptitle').textContent = state?.me?.name || '课程助手';
   $('synced').textContent = '';
   const l = $('locked');
   l.hidden = false;
@@ -597,6 +655,14 @@ async function refresh() {
     render();
   } catch { /* 下次再说 */ }
 }
+$('refreshBtn').append(icon('sync', 20));
+$('refreshBtn').addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  if (b.classList.contains('spin') || !token) return;
+  b.classList.add('spin');
+  await Promise.all([refresh(), new Promise((r) => setTimeout(r, 600))]);
+  b.classList.remove('spin');
+});
 // 开着的时候每分钟拿一次最新的：电脑上打的勾、新同步的作业会自己出现
 setInterval(() => { if (!state || document.hidden || !token || $('app').hidden) return; refresh(); }, 60000);
 start();

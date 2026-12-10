@@ -20,7 +20,7 @@ const __here = path.dirname(fileURLToPath(import.meta.url));
 const FORMAT_JS = [path.join(__here, 'shared/lib/format.js'), path.join(__here, '../extension/src/lib/format.js')].find((f) => fs.existsSync(f));
 const { isDone } = await import(FORMAT_JS);
 
-export const SERVER_VERSION = '1.4.0';
+export const SERVER_VERSION = '1.5.0';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_IDLE_DAYS = 60;
 const DAY = 24 * 3600 * 1000;
