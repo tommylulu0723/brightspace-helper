@@ -212,7 +212,7 @@ try { navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.
 let doneOpen = false;      // "已完成"默认收起
 const gradeOpen = new Set(); // 成绩页里展开了哪几门课
 function setPage(p) {
-  if (detailOpen) history.back();
+  if (detailOpen) { closeNews(false); try { history.back(); } catch { /* ignore */ } }
   page = p;
   try { localStorage.setItem('ch_page', p); } catch { /* ignore */ }
   window.scrollTo(0, 0);
@@ -361,7 +361,7 @@ let detailOpen = false;
 function openNews(n, courseName, color) {
   const box = $('detail');
   put(box,
-    h('div', { class: 'mbar' }, h('button', { type: 'button', class: 'gbtn glass back', 'aria-label': L('返回', 'Back'), onClick: () => history.back() }, icon('chev', 20, 2.4)),
+    h('div', { class: 'mbar' }, h('button', { type: 'button', class: 'gbtn glass back', 'aria-label': L('返回', 'Back'), onClick: backFromNews }, icon('chev', 20, 2.4)),
       h('span', { class: 'mpill', 'data-no-tr': '' }, L('通知', 'News'))),
     h('div', { class: 'mdetail-body', 'data-no-tr': '' },
       h('div', { class: 'mmeta' }, h('span', { class: 'mcourse', style: `--cc:${color}` }, h('i', { class: 'dot' }), h('span', {}, courseName)), h('span', { class: 'mtype' }, new Date(n.date).toLocaleString(getLang() === 'en' ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }))),
@@ -376,14 +376,31 @@ function openNews(n, courseName, color) {
   document.documentElement.classList.add('detail-open');
   if (!detailOpen) { detailOpen = true; try { history.pushState({ detail: 1 }, ''); } catch { /* ignore */ } }
 }
-function closeNews() {
+// 两种退回法：
+//  · 点左上角的返回：我们自己放滑出去的动画，再把浏览器的历史退一格；
+//  · 系统的返回手势 / 返回键：系统自己已经放过一遍"退回上一页"的动画了，这里直接收掉，不再放第二遍
+//    （以前两边各放一遍，看起来像退了两次）。
+function closeNews(animate = true) {
   if (!detailOpen) return;
   detailOpen = false;
-  document.documentElement.classList.remove('detail-open');
+  const root = document.documentElement;
+  if (!animate) {
+    root.classList.add('snap');
+    root.classList.remove('detail-open');
+    $('detail').hidden = true;
+    void root.offsetWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('snap')));
+    return;
+  }
+  root.classList.remove('detail-open');
   setTimeout(() => { if (!detailOpen) $('detail').hidden = true; }, 380);
 }
-// 系统的返回手势 / 返回键也能退回列表
-window.addEventListener('popstate', closeNews);
+function backFromNews() {
+  if (!detailOpen) return;
+  closeNews(true);
+  try { history.back(); } catch { /* ignore */ } // 这时 detailOpen 已经是 false，下面的 popstate 不会再动
+}
+window.addEventListener('popstate', () => closeNews(false));
 
 const newsSeen0 = newsSeen; // 这次打开之前看到哪了：这次打开期间，比它新的都算"未读"
 let newsTab = 'all';
