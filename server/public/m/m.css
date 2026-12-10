@@ -362,3 +362,14 @@ html[data-theme="dark"], html[data-theme="midnight"] { --glass-edge: rgba(255, 2
 .toast { border-radius: 18px; }
 .mhero.late { background: #b3261e; color: #fff; }
 .mhero.late .hbtn.solid { background: #fff; color: #b3261e; }
+
+/* 下拉刷新：从顶上滑下来的小圆圈，拉够了变成主题色，松手就转 */
+html, body { overscroll-behavior-y: contain; }
+.ptr { position: fixed; left: 50%; top: env(safe-area-inset-top); z-index: 30; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); opacity: 0; pointer-events: none; transform: translate(-50%, -56px); transition: transform .25s ease, opacity .2s; }
+.ptr.on { opacity: 1; transition: opacity .1s; }
+.ptr.ready { color: var(--accent-text); }
+.ptr.spin { transform: translate(-50%, 14px); transition: transform .2s ease; color: var(--accent-text); }
+.ptr.spin svg { animation: mspin .8s linear infinite; }
+
+/* 不让两个手指放大缩小、双击放大（像 App 一样固定大小） */
+html, body { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; }

@@ -655,14 +655,58 @@ async function refresh() {
     render();
   } catch { /* 下次再说 */ }
 }
+// 不让两个手指放大缩小：iPhone 的 Safari 不认 viewport 里的 user-scalable=no，要自己拦手势
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+// ---------------- 刷新：右上角的按钮，或者在页面顶上往下拉 ----------------
+const ptr = $('ptr');
 $('refreshBtn').append(icon('sync', 20));
-$('refreshBtn').addEventListener('click', async (e) => {
-  const b = e.currentTarget;
-  if (b.classList.contains('spin') || !token) return;
-  b.classList.add('spin');
-  await Promise.all([refresh(), new Promise((r) => setTimeout(r, 600))]);
-  b.classList.remove('spin');
-});
+ptr.append(icon('sync', 20));
+let refreshing = false;
+async function manualRefresh() {
+  if (refreshing || !token) return;
+  refreshing = true;
+  $('refreshBtn').classList.add('spin');
+  ptr.classList.add('on', 'spin');
+  ptr.style.transform = '';
+  await Promise.all([refresh(), new Promise((r) => setTimeout(r, 700))]); // 至少转一小会儿，不然一闪就没了像没反应
+  $('refreshBtn').classList.remove('spin');
+  ptr.classList.remove('on', 'spin');
+  refreshing = false;
+  toast(L('已是最新', 'Up to date'));
+}
+$('refreshBtn').addEventListener('click', manualRefresh);
+{
+  const NEED = 64; // 拉过这么多再松手才刷新
+  let y0 = null;
+  let pull = 0;
+  const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
+  window.addEventListener('touchstart', (e) => {
+    y0 = !refreshing && token && !$('app').hidden && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null;
+    pull = 0;
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    const dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || !atTop() && pull === 0) { pull = 0; ptr.classList.remove('on', 'ready'); ptr.style.transform = ''; return; }
+    pull = Math.min(96, dy * 0.5); // 越拉越"重"
+    ptr.classList.add('on');
+    ptr.classList.toggle('ready', pull >= NEED);
+    ptr.style.transform = `translate(-50%, ${pull - 56}px) rotate(${Math.round(pull * 4)}deg)`;
+  }, { passive: true });
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null;
+    const go = pull >= NEED;
+    pull = 0;
+    ptr.classList.remove('ready');
+    ptr.style.transform = '';
+    if (go) manualRefresh(); else ptr.classList.remove('on');
+  };
+  window.addEventListener('touchend', end, { passive: true });
+  window.addEventListener('touchcancel', end, { passive: true });
+}
 // 开着的时候每分钟拿一次最新的：电脑上打的勾、新同步的作业会自己出现
 setInterval(() => { if (!state || document.hidden || !token || $('app').hidden) return; refresh(); }, 60000);
 start();
