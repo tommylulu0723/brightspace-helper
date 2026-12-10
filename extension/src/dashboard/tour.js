@@ -1,5 +1,5 @@
 // 新手引导：第一次进入时依次高亮 3 个地方。看完或跳过后不再出现（设置里可以重看）。
-import { h } from './ui.js';
+import { h, uiZoom } from './ui.js';
 
 const STEPS = [
   { sel: '#planBox .plan, #planBox, #groups', title: '所有课的截止时间都在这里', body: '最上面是今日计划，告诉你今天先做哪几件；下面按"已逾期 / 今天 / 明天 / 7 天内"排好。' },
@@ -13,11 +13,15 @@ function place(step, i, onNext, onSkip) {
   const target = step.sel.split(',').map((s) => document.querySelector(s.trim())).find((el) => el && el.offsetParent !== null);
   if (!target) { onNext(); return; }
   target.scrollIntoView({ block: 'center', behavior: 'instant' in document.documentElement.style ? 'instant' : 'auto' });
-  const r = target.getBoundingClientRect();
+  const z = uiZoom(); // 界面放大的倍数：量出来的位置要换算回去
+  const q = target.getBoundingClientRect();
+  const r = { top: q.top / z, left: q.left / z, bottom: q.bottom / z, width: q.width / z, height: q.height / z };
+  const vw = window.innerWidth / z;
+  const vh = window.innerHeight / z;
   const pad = 6;
   const ring = h('div', { class: 'tour-ring', style: `top:${r.top - pad}px;left:${r.left - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px` });
-  const below = r.bottom + 220 < window.innerHeight;
-  const left = Math.max(16, Math.min(r.left, window.innerWidth - 356));
+  const below = r.bottom + 220 < vh;
+  const left = Math.max(16, Math.min(r.left, vw - 356));
   const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-live': 'polite', style: below ? `top:${r.bottom + 14}px;left:${left}px` : `top:${Math.max(16, r.top - 14 - 190)}px;left:${left}px` },
     h('div', { class: 'tour-step' }, `${i + 1} / ${STEPS.length}`),
     h('strong', {}, step.title),

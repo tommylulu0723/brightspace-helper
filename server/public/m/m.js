@@ -234,6 +234,8 @@ function setPage(p) {
   if (detailOpen) { closeNews(false); try { history.back(); } catch { /* ignore */ } }
   page = p;
   try { localStorage.setItem('ch_page', p); } catch { /* ignore */ }
+  // 从通知点进来时网址里带着 ?page=…：换了页签就把它去掉，不然以后每次重新加载都会跳回那一页
+  try { const u = new URL(location.href); if (u.searchParams.has('page')) { u.searchParams.delete('page'); history.replaceState(history.state, '', u); } } catch { /* ignore */ }
   window.scrollTo(0, 0);
   render();
 }

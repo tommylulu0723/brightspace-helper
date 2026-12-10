@@ -130,3 +130,20 @@ export function themeSwatch(t, big = false) {
   return h('span', { class: `theme-swatch${big ? ' big' : ''}`, style: `background:${bg}`, 'aria-hidden': 'true' },
     h('i', { style: `background:${surface};border-color:${ink}22` }, h('em', { style: `background:${accent}` }), h('em', { style: `background:${ink};opacity:.35` })));
 }
+
+// ---------------- 界面跟着窗口变大 ----------------
+// 窗口比 1560 宽的时候，整个界面按比例放大（大屏幕 / 高分屏上不会缩在左上角一小块、右边空一大片）。
+// 放大以后 getBoundingClientRect() 给的是"放大后的"像素，写回 style 的 top/left 要除以这个倍数。
+const ZOOM_BASE = 1560;
+let zoomNow = 1;
+export const uiZoom = () => zoomNow;
+export function fitZoom() {
+  const w = window.innerWidth || 0;
+  const z = w > ZOOM_BASE ? Math.min(2.4, Math.round((w / ZOOM_BASE) * 100) / 100) : 1;
+  if (z === zoomNow) return z;
+  zoomNow = z;
+  const root = document.documentElement;
+  root.style.zoom = z === 1 ? '' : String(z);
+  root.style.setProperty('--z', String(z));
+  return z;
+}

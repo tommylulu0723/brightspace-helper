@@ -7,7 +7,7 @@ import { buildIcs } from '../lib/ics.js';
 import { BASE_URL } from '../lib/api.js';
 import { downloadPath } from '../lib/materials.js';
 import { createStore, KEYS } from '../store.js';
-import { h, fill, icon, I, toast, initials, shortDate, EXT_COLOR, confirmDialog, themeSwatch } from './ui.js';
+import { h, fill, icon, I, toast, initials, shortDate, EXT_COLOR, confirmDialog, themeSwatch, fitZoom, uiZoom } from './ui.js';
 import { renderSettingsView, setCourseSynced } from './settings.js';
 import { buildPlan } from '../lib/plan.js';
 import { buildFeed, FEED_FILTERS } from '../lib/feed.js';
@@ -31,6 +31,9 @@ import { autoReadSyllabi, courseWeighted, weightPanel, categoryPicker } from './
 import { REQUIRE_LOGIN } from '../config.js';
 import { loadLang, loadTheme, applyTheme, normTheme, THEMES, THEME_NAME } from '../lang.js';
 import { translatePage, getLang, setLang } from '../lib/i18n.js';
+
+fitZoom();
+window.addEventListener('resize', () => { fitZoom(); document.getElementById('themeMenu')?.remove(); });
 
 const store = createStore();
 const $ = (id) => document.getElementById(id);
@@ -569,10 +572,12 @@ function themeMenu() {
   if (old) { old.remove(); return; }
   const btn = $('themeBtn');
   const r = btn.getBoundingClientRect();
-  const menu = h('div', { id: 'themeMenu', class: 'theme-menu', role: 'menu', style: `top:${Math.round(r.bottom + 6)}px;right:${Math.max(8, Math.round(window.innerWidth - r.right))}px` },
+  const menu = h('div', { id: 'themeMenu', class: 'theme-menu', role: 'menu', style: `top:${Math.round(r.bottom / uiZoom() + 6)}px;right:${Math.max(8, Math.round((window.innerWidth - r.right) / uiZoom()))}px` },
     ...THEMES.map((t) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(t === THEME), onClick: () => { setTheme(t); menu.remove(); } },
       themeSwatch(t), h('span', {}, THEME_NAME[t]), t === THEME ? icon(I.check, 14) : null)));
   document.body.append(menu);
+  // 窄窗口上按钮靠左，菜单往左伸会伸出屏幕：改成贴着左边放
+  if (menu.getBoundingClientRect().left < 8) { menu.style.right = 'auto'; menu.style.left = '8px'; }
   const close = (e) => {
     if (e.type === 'keydown' ? e.key !== 'Escape' : (menu.contains(e.target) || btn.contains(e.target))) return;
     menu.remove();
