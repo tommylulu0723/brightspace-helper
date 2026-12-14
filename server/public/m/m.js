@@ -1,3 +1,4 @@
+import { termView, renderTermPicker, termNotice } from '/lib/terms.js';
 import { TYPE_LABEL, courseColorMap, isDone, formatDue, formatRelative, formatAgo, groupItems, groupOf, stats } from '/lib/format.js';
 import { isDoneStatus } from '/lib/merge.js';
 import { buildPlan } from '/lib/plan.js';
@@ -88,6 +89,7 @@ async function api(method, path, body) {
 }
 
 function logout(msg = '') {
+  semester = 'auto';
   token = null;
   try { localStorage.removeItem(KEY); } catch { /* ignore */ }
   $('app').hidden = true;
@@ -273,9 +275,26 @@ function bigSpan(ms) {
   return [String(Math.floor(a / 86400e3)), L('天', 'd')];
 }
 
+let semester = 'auto';
+$('semester').addEventListener('change', e => {
+  semester = e.target.value;
+  course = 'all';
+  doneOpen = false;
+  gradeOpen.clear();
+  render();
+});
+
 function render() {
   const now = new Date();
   const snap = state?.snapshot;
+  const view = termView(snap, semester, state.settings?.hiddenCourseIds, now);
+  semester = view.mode;
+  const en = getLang() === 'en';
+  $('semester').hidden = page === 'me' || !view.terms.length;
+  renderTermPicker($('semester'), view, en);
+  const notice = termNotice(view, en);
+  $('termNotice').hidden = page === 'me' || !notice;
+  $('termNotice').textContent = notice;
   const ov = state?.overrides || {};
   for (const b of document.querySelectorAll('#mtabs button')) b.setAttribute('aria-current', String(b.dataset.page === page));
   $('pageTodo').hidden = page !== 'todo';
@@ -301,8 +320,7 @@ function render() {
     put($('pageNews'), empty());
     return;
   }
-  const hidden = new Set(state.settings?.hiddenCourseIds || []);
-  const courses = (snap.courses || []).filter((c) => !hidden.has(c.id));
+  const courses = view.courses;
   const colors = courseColorMap(snap.courses || [], state.settings?.courseColors);
   const names = Object.fromEntries(courses.map((c) => [c.id, c.name]));
   if (course !== 'all' && !names[course]) course = 'all';
@@ -320,6 +338,7 @@ function render() {
     ...courses.map((c) => h('button', { type: 'button', class: 'cc', 'aria-pressed': String(course === c.id), 'aria-label': c.name, title: c.name, style: `--cc:${colors[c.id]}`, 'data-no-tr': '', onClick: () => { course = course === c.id ? 'all' : c.id; render(); } },
       h('b', {}, initials(c.name)), course === c.id ? h('span', {}, c.name) : null)));
   renderPlan(items, now, ov, colors, names);
+  if (view.waiting && !courses.length) { put($('courses')); put($('psub')); put($('list')); return; }
 
   const row = (it) => {
     const done = isDone(it, ov);

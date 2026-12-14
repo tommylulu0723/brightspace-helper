@@ -69,10 +69,12 @@
     <nav class="side" id="side" aria-label="课程">
       <div id="hello" class="hello"></div>
       <div class="side-title"><span>我的课程</span><button id="manageCourses" class="link-btn" type="button">管理</button></div>
+      <select id="semester" class="semester" aria-label="选择学期" data-no-tr hidden></select>
       <div id="courseList" class="course-list"></div>
     </nav>
 
     <main class="main">
+      <div id="termNotice" class="term-notice" role="status" data-no-tr hidden></div>
       <section id="viewDeadlines" role="tabpanel" aria-labelledby="tabDeadlines">
         <div class="page-head">
           <div>

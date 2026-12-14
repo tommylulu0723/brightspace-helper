@@ -197,3 +197,33 @@ a { color: var(--accent-text); }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+/* 课程列表上方的学期切换 */
+select.semester {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  flex: none;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+select.semester:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select.semester option { background: var(--surface); color: var(--ink); }
+#app select.semester { min-height: 44px; font-size: 16px; border-radius: 18px; }
+.term-notice {
+  padding: 14px 18px;
+  border-radius: 18px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.semester[hidden], .term-notice[hidden] { display: none !important; }

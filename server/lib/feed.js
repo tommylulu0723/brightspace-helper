@@ -82,6 +82,8 @@ export function parseIcs(text, { tz = 'America/New_York' } = {}) {
  * courses: 插件同步过的课程 [{ id, name }]（不认识的课不要，订阅里常带着往年的课）
  */
 export function feedItems(events, { courses = [], base = '', now = Date.now(), pastDays = 2, futureDays = 150 } = {}) {
+  // 往期同名课程不能接收本学期的日历事项。
+  courses = courses.filter(c => !c.archived);
   const byName = new Map(courses.map((c) => [String(c.name || '').trim().toLowerCase(), String(c.id)]));
   const ids = new Set(courses.map((c) => String(c.id)));
   const out = [];

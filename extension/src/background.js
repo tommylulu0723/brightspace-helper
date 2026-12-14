@@ -9,6 +9,7 @@ import { buildPlan } from './lib/plan.js';
 import { unreadCount } from './lib/feed.js';
 import { VERSION_NOTES, REQUIRE_LOGIN } from './config.js';
 import { gateState, isBlocking } from './lib/gate.js';
+import { termView } from './lib/terms.js';
 import { withCustom } from './lib/custom.js';
 import { gradeSummary } from './lib/weighted.js';
 import { findFeed } from './lib/feedfind.js';
@@ -454,6 +455,8 @@ async function refreshBadge() {
     return;
   }
   const hidden = new Set(settings.hiddenCourseIds || []);
+  const visible = new Set(termView(data, 'auto', settings.hiddenCourseIds).courses.map(c => c.id));
+  for (const c of data?.courses || []) if (!visible.has(c.id)) hidden.add(c.id);
   const items = (data?.items || []).filter((it) => !hidden.has(it.courseId));
   const n = badgeCount(items, new Date(), overrides);
   const unread = unreadCount(data, updates, seenAt, hidden);
@@ -535,8 +538,8 @@ async function notifyDailyPlan(data) {
   const today = now.toLocaleDateString('en-CA');
   const { settings = {}, overrides = {}, planNotifiedOn } = await chrome.storage.local.get(['settings', 'overrides', 'planNotifiedOn']);
   if (settings.notifyPlan === false || planNotifiedOn === today || (await locked())) return;
-  const hidden = new Set(settings.hiddenCourseIds || []);
-  const plan = buildPlan((data.items || []).filter((it) => !hidden.has(it.courseId)), now, overrides);
+  const visible = new Set(termView(data, 'auto', settings.hiddenCourseIds, now).courses.map(c => c.id));
+  const plan = buildPlan((data.items || []).filter(it => visible.has(it.courseId)), now, overrides);
   await chrome.storage.local.set({ planNotifiedOn: today });
   if (!plan.length) return;
   const names = Object.fromEntries((data.courses || []).map((c) => [c.id, c.name]));

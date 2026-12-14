@@ -4,6 +4,7 @@ import { mergeItems, isStartEvent } from './merge.js';
 import { parseQuizListHtml, parseDropboxListHtml, gradeIndex, combineStatus } from './status.js';
 import { flattenToc, tocFromStructure } from './materials.js';
 import { gradesFrom, newsFrom } from './extras.js';
+import { termKey, termBounds, nyDay } from './terms.js';
 import { mergeHistory } from './history.js';
 
 const DAY = 24 * 3600 * 1000;
@@ -19,6 +20,8 @@ const MAX_ACTIVE = 25;
 export function listAllCourses(enrollments, now) {
   const t = now.getTime();
   const list = [];
+  const today = nyDay(now);
+  const priority = new Map();
   const seen = new Set();
   for (const e of enrollments || []) {
     const ou = e.OrgUnit || {};
@@ -29,7 +32,14 @@ export function listAllCourses(enrollments, now) {
     seen.add(String(ou.Id));
     const end = acc.EndDate ? Date.parse(acc.EndDate) : null;
     const start = acc.StartDate ? Date.parse(acc.StartDate) : null;
-    const current = acc.IsActive !== false && !(end && end < t - 21 * DAY) && !(start && start > t + 45 * DAY);
+    // 这里只决定后台抓取范围。保留结课后的出分窗口，允许提前预览可访问的新课。
+    const key = termKey({ code: ou.Code, name: ou.Name, start: acc.StartDate, end: acc.EndDate });
+    const [first, last] = key ? termBounds(key, { start: acc.StartDate, end: acc.EndDate }) : [0, 0];
+    const recent = last ? last >= nyDay(t - 21 * DAY) : !end || end >= t - 21 * DAY;
+    const upcoming = first ? first <= nyDay(t + 60 * DAY) : !start || start <= t + 45 * DAY;
+    // 自动同步有门数上限，优先保障在读学期，其次是已开放的新学期。
+    priority.set(String(ou.Id), !key ? 2 : last < today ? 3 : first > today ? 1 : 0);
+    const current = acc.IsActive !== false && recent && upcoming;
     list.push({
       id: String(ou.Id),
       name: ou.Name || ou.Code || `Course ${ou.Id}`,
@@ -43,13 +53,15 @@ export function listAllCourses(enrollments, now) {
   }
   list.sort((a, b) => {
     if (a.current !== b.current) return a.current ? -1 : 1;
+    const order = priority.get(a.id) - priority.get(b.id);
+    if (order) return order;
     if (a.hasDates !== b.hasDates) return a.hasDates ? -1 : 1;
     return (Date.parse(b.lastAccessed || 0) || 0) - (Date.parse(a.lastAccessed || 0) || 0);
   });
   return list;
 }
 
-/** 自动挑选的"本学期课程"（最多 15 门） */
+/** 自动同步的课程（最多 15 门，含预览和出分窗口） */
 export function pickCurrentCourses(enrollments, now) {
   return listAllCourses(enrollments, now).filter((c) => c.current).slice(0, MAX_COURSES);
 }
@@ -60,7 +72,7 @@ export function pickCurrentCourses(enrollments, now) {
  */
 export function resolveCourses(enrollments, now, settings = {}) {
   const all = listAllCourses(enrollments, now);
-  const auto = new Set(pickCurrentCourses(enrollments, now).map((c) => c.id));
+  const auto = new Set(all.filter(c => c.current).slice(0, MAX_COURSES).map(c => c.id));
   const added = new Set((settings.addedCourseIds || []).map(String));
   const hidden = new Set((settings.hiddenCourseIds || []).map(String));
   const active = all.filter((c) => (auto.has(c.id) || added.has(c.id)) && !hidden.has(c.id)).slice(0, MAX_ACTIVE);
@@ -298,7 +310,8 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
   const me = await client.init();
 
   const enrollments = await client.myEnrollments();
-  const { all, auto, active } = resolveCourses(enrollments, now, settings);
+  const { all, auto, active, hidden } = resolveCourses(enrollments, now, settings);
+  if (prev.user?.id && String(me?.Identifier ?? '') !== prev.user.id) prev = {};
   const activeIds = new Set(active.map((c) => c.id));
 
   const ctx = {
@@ -376,17 +389,47 @@ export async function runSync({ client, now = new Date(), prev = {}, settings = 
   if (kept.length) items = [...items, ...kept].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
   const partial = kept.length ? { n: kept.length, why: [...ctx.keptWhy].slice(0, 8), all: keptAll } : null;
 
+  // 停止轮询的旧课仍可回看。只保留同一账号最近两个已结束学期，
+  // 不复制旧待办（提交记录已独立保存），也不重新请求已关闭的课程。
+  const archived = [];
+  if (me?.Identifier != null && String(me.Identifier) === prev.user?.id) {
+    const details = new Map((prev.allCourses || []).map(c => [c.id, c]));
+    const past = [];
+    for (const old of prev.courses || []) {
+      if (activeIds.has(old.id) || hidden.has(old.id) || old.mine) continue;
+      const { start, end } = details.get(old.id) || old;
+      const key = termKey({ ...old, start, end });
+      if (!key) continue;
+      const [first, last] = termBounds(key, { start, end });
+      // 期末提前关闭的站点也保留一份，下一次同步不能把它丢掉。
+      if (last >= nyDay(now) && !old.archived && (!end || nyDay(end) >= nyDay(now))) continue;
+      past.push({ old, start, end, first });
+    }
+    const keep = new Set([...new Set(past.map(c => c.first))].sort((a, b) => b - a).slice(0, 2));
+    let bytesLeft = 2 * 1024 * 1024;
+    for (const { old, start, end, first } of past.sort((a, b) => b.first - a.first)) {
+      if (!keep.has(first)) continue;
+      archived.push({ ...old, start, end, count: 0, archived: true, auto: false });
+      if (prev.grades?.[old.id]) ctx.grades[old.id] = prev.grades[old.id];
+      const m = prev.materials?.[old.id];
+      if (m) {
+        const size = new TextEncoder().encode(JSON.stringify(m)).length;
+        if (size <= bytesLeft) { ctx.materials[old.id] = m; bytesLeft -= size; }
+      }
+    }
+  }
+
   return {
     user: me ? {
       name: [me.FirstName, me.LastName].filter(Boolean).join(' ') || me.UniqueName || '',
       firstName: me.FirstName || '', lastName: me.LastName || '',
       id: me.Identifier != null ? String(me.Identifier) : '', uniqueName: me.UniqueName || ''
     } : null,
-    // courses = 正在同步的课；allCourses = 所有选过的课（课程管理里用）
+    // courses 包含可回看的已归档课程，allCourses 只列可访问的课程供管理。
     courses: active.map((c) => ({
       id: c.id, name: c.name, code: c.code, hidden: false, auto: auto.has(c.id),
       count: items.filter((it) => it.courseId === c.id).length
-    })),
+    })).concat(archived),
     allCourses: all.map((c) => ({
       id: c.id, name: c.name, code: c.code, start: c.start, end: c.end, current: c.current,
       auto: auto.has(c.id), active: activeIds.has(c.id)

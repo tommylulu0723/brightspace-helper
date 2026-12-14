@@ -321,7 +321,7 @@ export async function autoReadSyllabi(store, state, { force = null } = {}) {
   autoRunning = true;
   try {
     for (const c of state.data.courses) {
-      if (c.custom || String(c.id).startsWith('__')) continue;
+      if (c.archived || c.custom || String(c.id).startsWith('__')) continue;
       const { syllabus = {} } = await store.get(['syllabus']);
       const cur = syllabus[c.id];
       const due = !cur || cur.v !== PARSER_V || Date.now() - (cur.at || 0) > (RETRY_MS[cur.status] || RETRY_MS.error);

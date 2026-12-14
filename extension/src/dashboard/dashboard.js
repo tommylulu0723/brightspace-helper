@@ -1,3 +1,4 @@
+import { termView, renderTermPicker, termNotice } from '../lib/terms.js';
 import {
   TYPE_LABEL, courseColorMap, isDone, isManualDone, formatDue, formatRelative, formatAgo,
   groupItems, groupOf, stats
@@ -62,10 +63,18 @@ function saveUi() {
 
 
 // ---------------- 公共 ----------------
-function courses() {
-  const hidden = new Set(state.settings?.hiddenCourseIds || []);
-  return (state.data?.courses || []).filter((c) => !c.hidden && !hidden.has(c.id));
-}
+// 手动查看只影响本次打开的页面，避免下学期仍停在旧课。
+let semester = 'auto';
+let scope = termView(null);
+function courses() { return scope.courses; }
+
+$('semester').addEventListener('change', e => {
+  semester = e.target.value;
+  Object.assign(ui, { course: 'all', type: 'all', q: '', day: null, calDay: null, calWeek: 0, calMonth: 0 });
+  $('q').value = '';
+  saveUi();
+  render();
+});
 
 function ctxFor(now) {
   const list = courses();
@@ -104,6 +113,14 @@ function render() {
   resetGate();
   if (!VIEWS.includes(ui.view)) ui.view = 'deadlines';
   maybeTour();
+  scope = termView(state.data, semester, state.settings?.hiddenCourseIds, now);
+  semester = scope.mode;
+  const en = getLang() === 'en';
+  $('semester').hidden = !state.data || !scope.terms.length;
+  renderTermPicker($('semester'), scope, en);
+  const notice = termNotice(scope, en);
+  $('termNotice').hidden = !notice || ui.view === 'settings' || state.status.state === 'error';
+  $('termNotice').textContent = notice;
   const ctx = ctxFor(now);
   const ids = new Set(ctx.courses.map((c) => c.id));
   if (ui.course !== 'all' && !ids.has(ui.course)) ui.course = 'all';
@@ -256,7 +273,7 @@ function renderSide(ctx) {
       h('span', { class: `avatar${c.id === 'all' ? ' all' : ''}`, style: c.id === 'all' ? null : `--cc:${ctx.colors[c.id]}` }, c.id === 'all' ? '全' : initials(c.name)),
       h('span', { class: 'name' }, c.name),
       n == null ? null : h('span', { class: 'count' }, String(n))),
-      c.id === 'all' ? null : h('button', {
+      c.id === 'all' || c.archived ? null : h('button', {
         type: 'button', class: 'course-x', 'aria-label': `移除课程：${c.name}`, title: '移除这门课',
         onClick: async () => {
           if (!(await confirmDialog({ title: `移除「${c.name}」？`, body: c.mine ? '你自己添加的、不属于某门课的事项不再显示，也不再提醒（事项本身不会删除）。之后可以在 设置 → 课程管理 里加回来。' : '不再同步这门课的截止时间和课件。之后可以在 设置 → 课程管理 里加回来。', ok: '移除', danger: true }))) return;
@@ -313,10 +330,18 @@ function renderDeadlines(ctx) {
   }) : null;
   fill($('examBox'), exams);
   renderWeek(byCourse, ctx);
-  $('weekBox').hidden = mode !== 'list';
-  $('statsBox').hidden = mode !== 'list';
+  const onBreak = scope.waiting && !ctx.courses.length && state.status.state !== 'error';
+  $('viewSeg').closest('.filters').hidden = onBreak;
+  $('weekBox').hidden = onBreak || mode !== 'list';
+  $('statsBox').hidden = onBreak || mode !== 'list';
   $('groups').hidden = mode !== 'list';
-  $('calBox').hidden = mode === 'list' || !data;
+  $('calBox').hidden = onBreak || mode === 'list' || !data;
+  if (onBreak) {
+    $('subtitle').textContent = getLang() === 'en' ? 'Between semesters' : '假期中';
+    fill($('feedPrompt'));
+    fill($('groups'));
+    return;
+  }
   const en = getLang() === 'en';
   fill($('viewSeg'), ...[['list', en ? 'List' : '列表'], ['week', en ? 'Week' : '周'], ['month', en ? 'Month' : '月']].map(([k, label]) => h('button', {
     type: 'button', 'data-no-tr': '', 'aria-pressed': String(mode === k), onClick: () => { ui.dview = k; saveUi(); render(); }
@@ -485,7 +510,7 @@ const pad2 = (n) => String(n).padStart(2, '0');
 function customDialog(existing = null) {
   const raw = existing ? (state.settings.customItems || []).find((x) => x.id === existing.id) : null;
   const d = raw ? new Date(raw.due) : (() => { const x = new Date(Date.now() + 24 * 3600e3); x.setHours(23, 59, 0, 0); return x; })();
-  const courses = (state.data?.courses || []).filter((c) => c.id !== MINE && !c.hidden && !(state.settings?.hiddenCourseIds || []).includes(c.id));
+  const courses = scope.courses.filter(c => c.id !== MINE && (!c.archived || c.id === existing?.courseId));
   const err = h('p', { class: 'form-error', role: 'alert' });
   const typeSel = h('select', { name: 'type' }, ...CUSTOM_TYPES.map((t) => h('option', { value: t, selected: (raw?.type || 'presentation') === t }, TYPE_LABEL[t])));
   const courseSel = h('select', { name: 'courseId' },

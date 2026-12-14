@@ -1,5 +1,6 @@
 // 设置页：课程管理、通知、账号（登录 / 注册，可选）、诊断、更新日志。
 // 每一块只在它自己的数据变了才重画，避免正在输入的内容被清掉。
+import { termKey, termLabel as semesterName } from '../lib/terms.js';
 import { MINE } from '../lib/custom.js';
 import { h, fill, add, icon, I, toast, confirmDialog, initials, themeSwatch } from './ui.js';
 import { cloud, normalizeServer } from '../lib/cloud.js';
@@ -285,6 +286,8 @@ export async function setCourseSynced(ctx, course, on) {
 }
 
 function termLabel(c) {
+  const key = termKey(c);
+  if (key) return semesterName(key, getLang() === 'en');
   if (!c.start && !c.end) return '';
   const f = (iso) => { const d = new Date(iso); return `${d.getFullYear()}/${d.getMonth() + 1}`; };
   return [c.start && f(c.start), c.end && f(c.end)].filter(Boolean).join(' – ');
@@ -309,7 +312,7 @@ function renderCourses(body, ctx) {
   const draw = () => {
     const needle = q.value.trim().toLowerCase();
     const filt = all.filter((c) => !needle || `${c.name} ${c.code}`.toLowerCase().includes(needle));
-    const groups = [['正在同步', filt.filter(isOn)], ['本学期 · 未同步', filt.filter((c) => !isOn(c) && c.current)], ['其他学期 / 其他', filt.filter((c) => !isOn(c) && !c.current)]];
+    const groups = [['正在同步', filt.filter(isOn)], ['近期课程 · 未同步', filt.filter((c) => !isOn(c) && c.current)], ['其他学期 / 其他', filt.filter((c) => !isOn(c) && !c.current)]];
     fill(listBox, ...groups.filter(([, l]) => l.length).map(([label, list]) => h('div', { class: 'cm-group' },
       h('div', { class: 'cm-label' }, `${label} · ${list.length}`),
       ...list.map((c) => {
@@ -328,7 +331,7 @@ function renderCourses(body, ctx) {
             : h('span', { class: 'avatar', style: `--cc:${cc}` }, initials(c.name)),
           h('div', { class: 'cm-main' },
             h('span', { class: 'cm-name' }, c.name),
-            h('span', { class: 'muted' }, [c.code, termLabel(c), c.auto ? '自动识别为本学期' : added.has(c.id) ? '你手动添加的' : ''].filter(Boolean).join(' · '))),
+            h('span', { class: 'muted' }, [c.code, termLabel(c), c.auto ? '自动同步' : added.has(c.id) ? '你手动添加的' : ''].filter(Boolean).join(' · '))),
           h('button', {
             type: 'button', class: `btn small ${on ? '' : 'primary'}`,
             onClick: async () => {

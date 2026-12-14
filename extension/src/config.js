@@ -7,6 +7,12 @@ export const REQUIRE_LOGIN = !!DEFAULT_SERVER;
 
 export const VERSION_NOTES = [
   {
+    v: '1.19.0',
+    d: '2026-12-14',
+    items: ['电脑和手机可以按学期查看课程。默认在开课前一周自动切换，假期等待 Brightspace 新课，也可以手动回看已保存的学期。'],
+    en: ['Filter by semester on desktop and mobile. Auto switches one week before classes start. Switch back to view saved semesters.']
+  },
+  {
     v: '1.18.0',
     d: '2026-12-10',
     items: [

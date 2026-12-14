@@ -1,3 +1,4 @@
+import { termView, termNotice } from '../lib/terms.js';
 import { courseColorMap, isDone, formatDue, formatAgo, groupOf } from '../lib/format.js';
 import { BASE_URL } from '../lib/api.js';
 import { createStore } from '../store.js';
@@ -77,7 +78,9 @@ async function render() {
   }
 
   const hiddenSet = new Set(settings.hiddenCourseIds || []);
-  const visible = new Set((data?.courses || []).filter((c) => !c.hidden && !hiddenSet.has(c.id)).map((c) => c.id));
+  const view = termView(data, 'auto', settings.hiddenCourseIds, now);
+  const visible = new Set(view.courses.map(c => c.id));
+  for (const c of data?.courses || []) if (!visible.has(c.id)) hiddenSet.add(c.id);
   // 过了截止时间但查不到状态的不放这里（汇总页里有单独的"待确认"分组）
   const items = (data?.items || []).filter((it) => visible.has(it.courseId) && !isDone(it, overrides) && groupOf(it, now, false) !== 'unverified');
   const overdue = items.filter((it) => Date.parse(it.due) < now.getTime());
@@ -106,7 +109,7 @@ async function render() {
   if (!data) {
     list.replaceChildren(h('li', { class: 'empty' }, syncing ? '正在第一次同步…' : '还没有数据，先登录 Brightspace 再同步。'));
   } else if (!next.length) {
-    list.replaceChildren(h('li', { class: 'empty' }, '没有待办，休息一下。'));
+    list.replaceChildren(h('li', { class: 'empty' }, termNotice(view, getLang() === 'en') || '没有待办，休息一下。'));
   } else {
     list.replaceChildren(
       ...next.map((it) => {

@@ -226,6 +226,7 @@ const D = [
   ['密码已修改，其他设备已退出登录', 'Password changed; other devices were logged out'],
   ['第一次同步后这里会列出你在 Brightspace 上的所有课程。', 'After the first sync, all your Brightspace courses are listed here.'],
   ['搜索课程名或课号…', 'Search course name or code…'], ['搜索课程', 'Search courses'], ['正在同步', 'Syncing'],
+  ['近期课程 · 未同步', 'Recent courses · not synced'],
   ['本学期 · 未同步', 'This term · not synced'], ['其他学期 / 其他', 'Other terms / other'], ['自动识别为本学期', 'Detected as this term'], ['你手动添加的', 'Added by you'],
   ['移除后不再同步这门课的截止时间和课件，侧边栏里也不显示。随时可以加回来。', 'Removing stops syncing its deadlines and files and hides it from the sidebar. You can add it back anytime.'],
   ['每天早上的今日计划', 'Morning plan'], ['8 点以后第一次同步时，告诉你今天先做哪几件', 'On the first sync after 8 am, tells you what to do first today'],
